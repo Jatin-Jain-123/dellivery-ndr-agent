@@ -1,0 +1,18 @@
+{
+  "default": {
+    "tone": "friendly",
+    "allowed_actions": ["reattempt", "address_update", "prepaid", "rto"],
+    "languages": ["en", "hi", "hinglish", "ta"],
+    "fallback_language": "en"
+  },
+  "brands": {
+    "Wakefit": { "tone": "formal" },
+    "Lenskart Lite": { "tone": "formal" },
+    "Demo Restricted Brand": {
+      "tone": "formal",
+      "allowed_actions": ["reattempt", "address_update"],
+      "languages": ["en", "hinglish"],
+      "fallback_language": "en"
+    }
+  }
+}
