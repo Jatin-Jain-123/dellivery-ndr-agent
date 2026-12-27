@@ -9,7 +9,7 @@ When a COD delivery fails (a non-delivery report, or NDR), this agent messages t
 
 It reads the outcome back to the customer, then writes it to the TMS exactly once and records it on a per-shipment timeline. The ops desk watches it all live and can take over any conversation.
 
-- **Live:** `<deploy URL>` → `/ops` is the console; "New demo NDR" opens a customer chat
+- **Live:** https://dellivery-ndr-agent-jjc8.onrender.com/ops (ops console; "New demo NDR" opens a customer chat). Free Render instance: the first request after idling takes ~30 s
 - **Discovery note (M1):** [`docs/discovery.md`](docs/discovery.md) · **TMS findings:** [`docs/tms-notes.md`](docs/tms-notes.md) · **Walkthrough prep:** [`docs/walkthrough.md`](docs/walkthrough.md)
 
 ```
