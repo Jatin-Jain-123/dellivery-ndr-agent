@@ -12,7 +12,7 @@ When a COD delivery fails (a non-delivery report, or NDR), this agent messages t
 It reads the outcome back to the customer, then writes it to the TMS exactly once and records it on a per-shipment timeline. The ops desk watches it all live and can take over any conversation.
 
 - **Live:** https://dellivery-ndr-agent-jjc8.onrender.com/ops (ops console, behind a token shared with the submission; "New demo NDR" opens a customer chat). Free Render instance: the first request after idling takes ~30 s
-- **Discovery note (M1):** [`docs/discovery.md`](docs/discovery.md) · **TMS findings:** [`docs/tms-notes.md`](docs/tms-notes.md) · **Walkthrough prep:** [`docs/walkthrough.md`](docs/walkthrough.md)
+- **Architecture:** [`ARCHITECTURE.md`](ARCHITECTURE.md) · **Discovery note (M1):** [`docs/discovery.md`](docs/discovery.md) · **TMS findings:** [`docs/tms-notes.md`](docs/tms-notes.md) · **Walkthrough prep:** [`docs/walkthrough.md`](docs/walkthrough.md)
 
 ```
 pip install -r requirements.txt
@@ -23,7 +23,25 @@ python -m evals.run_eval           # 300 labelled conversations
 python -m evals.run_eval --faults  # same, with 20% TMS 500s + 20% lost write responses
 ```
 
+## Feature status
+
+| Feature | Status |
+|---|---|
+| TMS client: rate limit, retries with backoff, 429 `Retry-After`, pagination, idempotent writes (M2) | Done, tested against a fake TMS and the real sandbox |
+| Conversation per failure reason in EN, Hinglish, Hindi, Tamil; one reminder; polite close (M3) | Done |
+| Re-attempt, address (pincode + serviceability), prepaid link, RTO, each confirmed before writing (M4) | Done |
+| Per-shipment timeline (agent events + live TMS events) (M4) | Done |
+| Ops console: live list, filters, transcript, takeover, manual actions, metrics (M5) | Done, token-protected |
+| PII masking for LLM and logs; no promises; STOP opt-out (M6) | Done |
+| Eval harness with ₹ per rescue (G1) | Done: 100% on the 300 provided samples, rules-only and with Claude |
+| Per-brand config (G2) | Done |
+| Pincode serviceability check (bonus) | Done |
+| Voice call for customers who never reply (bonus) | Not built |
+| Real WhatsApp channel | Not built; the web chat stands in |
+
 ## Architecture
+
+Full description: [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
 ```
             poll /v1/ndr (primary)            ┌────────────── ops console (/ops) ──────────────┐
@@ -105,3 +123,13 @@ LLM cost: rules-only is ₹0. With the LLM on, 61% of the 484 customer turns in 
 - Rules NLU is tuned to the sample phrasing plus the tested variants; the LLM path covers open-ended phrasing, except in address messages, which stay local by design.
 - A backlog of thousands of open NDRs cannot all be contacted within 30 minutes at the TMS's 30 requests/minute; steady-state arrivals can.
 - Outbound voice for customers who never reply is not built.
+
+## AI usage log
+
+| What | Tool | How it was used |
+|---|---|---|
+| Building the code, tests and docs | Claude Code (Claude Opus 5.5) | Pair-programming in the terminal: reading the pilot pack, probing the TMS sandbox, writing modules and tests, running the eval harness, and drafting the docs. Every change was run against the tests and the evals before it was kept |
+| Code review | A separate Claude Code session | An independent audit of the finished build. It found five serious issues (shared opt-outs across sandbox NDRs, misread negated days, STOP gaps, an open console, a double-booking path) plus smaller ones, each with a failing regression test (`tests/test_audit_regressions.py`). All are fixed |
+| Inside the product | Claude Haiku 5.5 (`claude-haiku-5-5`) via the Anthropic API | Reads customer messages into a fixed JSON schema (intent, day, slot). It never writes to customers, never sees phone numbers, names or address text, and can be switched off with no loss of accuracy on the samples |
+| Decisions kept by the author | — | Scope, which outcomes to automate, the confirm-before-write rule, the privacy line on addresses, the opt-out policy, and what to submit |
+
