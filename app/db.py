@@ -91,10 +91,13 @@ CREATE TABLE IF NOT EXISTS writebacks (
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_wb_ndr ON writebacks(ndr_id, action);
-CREATE TABLE IF NOT EXISTS optouts (
-    phone_hash TEXT PRIMARY KEY,
-    awb TEXT,
-    created_at TEXT NOT NULL
+DROP TABLE IF EXISTS optouts;
+CREATE TABLE IF NOT EXISTS opt_outs (
+    tms_key_ref TEXT NOT NULL,
+    phone_hash TEXT NOT NULL,
+    awb TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (tms_key_ref, phone_hash, awb)
 );
 CREATE TABLE IF NOT EXISTS seen_ndrs (
     tms_key_ref TEXT NOT NULL,

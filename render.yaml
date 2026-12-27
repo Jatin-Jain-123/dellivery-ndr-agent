@@ -10,7 +10,11 @@ services:
       - key: TMS_RPM
         value: "25"
       - key: LLM_MODEL
-        value: claude-opus-5-5
+        value: claude-haiku-5-5
+      - key: OPT_OUT_SCOPE
+        value: shipment   # sandbox: every test NDR shares one phone number; use "phone" with real customers
+      - key: POLL_ENABLED
+        value: "0"        # set to 1 to start conversations from the TMS feed automatically
       - key: TMS_API_KEY
         sync: false
       - key: ANTHROPIC_API_KEY

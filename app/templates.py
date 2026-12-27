@@ -37,16 +37,16 @@ T: dict[str, dict[str, str]] = {
         "ta": "{greet} பின்னர் டெலிவரி செய்யுமாறு கேட்டிருந்தீர்கள். எந்த நாள் ({options}) மற்றும் எந்த நேரம் வசதி: காலை, மதியம் அல்லது மாலை?",
     },
     "open_CUSTOMER_REFUSED": {
-        "en": "{greet} Our courier noted it was refused at the door. Do you still want it? We can deliver again at a time that suits you, or return it to {brand}.",
-        "hinglish": "{greet} Courier ke hisaab se order door pe refuse hua. Kya aapko abhi bhi yeh order chahiye? Hum aapke time pe dobara deliver kar sakte hain, ya order {brand} ko wapas bhej sakte hain.",
-        "hi": "{greet} कूरियर के अनुसार दरवाज़े पर ऑर्डर लेने से मना कर दिया गया। क्या आपको अब भी यह ऑर्डर चाहिए? हम आपके समय पर दोबारा डिलीवर कर सकते हैं, या ऑर्डर {brand} को वापस भेज सकते हैं।",
-        "ta": "{greet} வாசலில் ஆர்டர் மறுக்கப்பட்டதாக கூரியர் குறிப்பிட்டுள்ளார். உங்களுக்கு இன்னும் இந்த ஆர்டர் வேண்டுமா? உங்களுக்கு வசதியான நேரத்தில் மீண்டும் டெலிவரி செய்யலாம், அல்லது ஆர்டரை {brand}-க்குத் திருப்பி அனுப்பலாம்.",
+        "en": "{greet} Our courier noted it was refused at the door. Do you still want it? Reply YES and we'll deliver again at a time that suits you, or RETURN to send it back to {brand}.",
+        "hinglish": "{greet} Courier ke hisaab se order door pe refuse hua. Kya aapko abhi bhi yeh order chahiye? HAAN likhein to hum aapke time pe dobara deliver karenge, ya WAPAS likhein to order {brand} ko wapas bhej denge.",
+        "hi": "{greet} कूरियर के अनुसार दरवाज़े पर ऑर्डर लेने से मना कर दिया गया। क्या आपको अब भी यह ऑर्डर चाहिए? 'हाँ' लिखें तो हम आपके समय पर दोबारा डिलीवर करेंगे, या 'वापस' लिखें तो ऑर्डर {brand} को वापस भेज देंगे।",
+        "ta": "{greet} வாசலில் ஆர்டர் மறுக்கப்பட்டதாக கூரியர் குறிப்பிட்டுள்ளார். உங்களுக்கு இன்னும் இந்த ஆர்டர் வேண்டுமா? 'ஆம்' என்று பதிலளித்தால் உங்களுக்கு வசதியான நேரத்தில் மீண்டும் டெலிவரி செய்வோம், 'திருப்பி' என்று பதிலளித்தால் ஆர்டரை {brand}-க்குத் திருப்பி அனுப்புவோம்.",
     },
     "open_CUSTOMER_REFUSED_not_ordered": {
-        "en": "{greet} Our courier noted you said you hadn't ordered it. Sometimes a family member places the order. Should we deliver it again, or return it to {brand}?",
-        "hinglish": "{greet} Courier ke hisaab se aapne kaha ki yeh order aapne nahi kiya. Kabhi kabhi ghar ka koi aur order kar deta hai. Kya hum dobara deliver karein, ya order {brand} ko wapas bhej dein?",
-        "hi": "{greet} कूरियर के अनुसार आपने कहा कि यह ऑर्डर आपने नहीं किया। कभी-कभी घर का कोई और सदस्य ऑर्डर कर देता है। क्या हम दोबारा डिलीवर करें, या ऑर्डर {brand} को वापस भेज दें?",
-        "ta": "{greet} இந்த ஆர்டரை நீங்கள் செய்யவில்லை என்று சொன்னதாக கூரியர் குறிப்பிட்டுள்ளார். சில நேரங்களில் குடும்பத்தில் வேறு யாராவது ஆர்டர் செய்திருக்கலாம். மீண்டும் டெலிவரி செய்யலாமா, அல்லது ஆர்டரை {brand}-க்குத் திருப்பி அனுப்பலாமா?",
+        "en": "{greet} Our courier noted you said you hadn't ordered it. Sometimes a family member places the order. Reply YES if you'd like it delivered again, or RETURN to send it back to {brand}.",
+        "hinglish": "{greet} Courier ke hisaab se aapne kaha ki yeh order aapne nahi kiya. Kabhi kabhi ghar ka koi aur order kar deta hai. Dobara delivery ke liye HAAN likhein, ya order {brand} ko wapas bhejne ke liye WAPAS likhein.",
+        "hi": "{greet} कूरियर के अनुसार आपने कहा कि यह ऑर्डर आपने नहीं किया। कभी-कभी घर का कोई और सदस्य ऑर्डर कर देता है। दोबारा डिलीवरी के लिए 'हाँ' लिखें, या ऑर्डर {brand} को वापस भेजने के लिए 'वापस' लिखें।",
+        "ta": "{greet} இந்த ஆர்டரை நீங்கள் செய்யவில்லை என்று சொன்னதாக கூரியர் குறிப்பிட்டுள்ளார். சில நேரங்களில் குடும்பத்தில் வேறு யாராவது ஆர்டர் செய்திருக்கலாம். மீண்டும் டெலிவரி வேண்டுமென்றால் 'ஆம்' என்றும், ஆர்டரை {brand}-க்குத் திருப்பி அனுப்ப 'திருப்பி' என்றும் பதிலளிக்கவும்.",
     },
     "open_COD_NOT_READY": {
         "en": "{greet} Our courier couldn't collect the ₹{amount} cash payment last time. You can pay online instead (we'll send a secure payment link), or pick a new delivery time. What would you prefer?",
@@ -106,6 +106,12 @@ T: dict[str, dict[str, str]] = {
         "hinglish": "Woh din nikal chuka hai. Hum {options} aa sakte hain. Kaunsa din theek hai?",
         "hi": "वह दिन निकल चुका है। हम {options} आ सकते हैं। कौन सा दिन ठीक है?",
         "ta": "அந்த நாள் கடந்துவிட்டது. நாங்கள் {options} வரலாம். எந்த நாள் வசதி?",
+    },
+    "slot_passed": {
+        "en": "Today's {slot} window has already passed. Which other time works: {options}?",
+        "hinglish": "Aaj ka {slot} ka time nikal chuka hai. Kaunsa aur time theek rahega: {options}?",
+        "hi": "आज {slot} का समय निकल चुका है। कौन सा और समय ठीक रहेगा: {options}?",
+        "ta": "இன்றைய {slot} நேரம் ஏற்கனவே முடிந்துவிட்டது. வேறு எந்த நேரம் வசதி: {options}?",
     },
     "bad_slot": {
         "en": "We deliver in three windows: morning, afternoon or evening. Which one suits you?",
@@ -258,10 +264,10 @@ T: dict[str, dict[str, str]] = {
         "ta": "வீட்டு எண், அடையாளம் மற்றும் பின்கோடுடன் முழு முகவரியை அனுப்புங்கள்.",
     },
     "q_refused": {
-        "en": "Do you still want the order, or should we return it?",
-        "hinglish": "Kya aapko order chahiye, ya hum wapas bhej dein?",
-        "hi": "क्या आपको ऑर्डर चाहिए, या हम इसे वापस भेज दें?",
-        "ta": "உங்களுக்கு ஆர்டர் வேண்டுமா, அல்லது திருப்பி அனுப்பட்டுமா?",
+        "en": "Do you still want the order? Reply YES to get it delivered again, or RETURN to send it back.",
+        "hinglish": "Kya aapko order abhi bhi chahiye? Dobara delivery ke liye HAAN likhein, ya wapas bhejne ke liye WAPAS likhein.",
+        "hi": "क्या आपको अब भी ऑर्डर चाहिए? दोबारा डिलीवरी के लिए 'हाँ' लिखें, या वापस भेजने के लिए 'वापस' लिखें।",
+        "ta": "உங்களுக்கு இன்னும் ஆர்டர் வேண்டுமா? மீண்டும் டெலிவரிக்கு 'ஆம்' என்றும், திருப்பி அனுப்ப 'திருப்பி' என்றும் பதிலளிக்கவும்.",
     },
     "q_cod": {
         "en": "Would you like to pay online, or pick a new delivery time?",

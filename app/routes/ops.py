@@ -1,20 +1,27 @@
 """Ops console API: live list, conversation view, human takeover, actions, metrics, timeline."""
 from __future__ import annotations
 
+import hmac
 import random
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel
 
-from .. import agent, brands, db, poller
+from .. import agent, brands, db, nlu_llm, poller
 from ..config import settings
 from ..tms import TMSError, client_for
 
 REASONS = ["CUSTOMER_NOT_REACHABLE", "ADDRESS_ISSUE", "FUTURE_DELIVERY_REQUESTED", "CUSTOMER_REFUSED", "COD_NOT_READY"]
 
 
-def auth(x_ops_token: str | None = Header(default=None), token: str | None = Query(default=None)) -> None:
-    if settings.ops_token and settings.ops_token not in (x_ops_token, token):
+def auth(x_ops_token: str | None = Header(default=None)) -> None:
+    """Fail closed: without OPS_TOKEN configured the ops API is locked, unless OPS_ALLOW_OPEN is set for local
+    development. The token travels only in the X-Ops-Token header (never the URL, which ends up in access logs)."""
+    if not settings.ops_token:
+        if settings.ops_allow_open:
+            return
+        raise HTTPException(401, "ops console locked: set OPS_TOKEN on the server")
+    if not x_ops_token or not hmac.compare_digest(x_ops_token.encode(), settings.ops_token.encode()):
         raise HTTPException(401, "ops token required")
 
 
@@ -176,7 +183,10 @@ async def config():
         "eval_hooks_enabled": settings.eval_hooks_enabled,
         "poll_enabled": settings.poll_enabled,
         "tms_key_configured": bool(settings.tms_api_key),
+        "llm_enabled": nlu_llm.enabled(),
         "llm_model": settings.llm_model,
+        "llm_last_error": nlu_llm.last_error,
+        "opt_out_scope": settings.opt_out_scope,
         "reminder_after_s": settings.reminder_after_s,
         "handoff_after_reminder_s": settings.handoff_after_reminder_s,
         "brands": brands._load(),

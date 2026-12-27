@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import re
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
@@ -18,13 +19,41 @@ from .tms import client_for
 
 
 class PIIFilter(logging.Filter):
+    """Masks phones, emails and digits in the message and in any exception traceback."""
+
     def filter(self, record: logging.LogRecord) -> bool:
         try:
             rendered = record.getMessage()
         except Exception:
             rendered = str(record.msg)
+        if record.exc_info:
+            rendered += "\n" + logging.Formatter().formatException(record.exc_info)
+            record.exc_info = None
+            record.exc_text = None
+        if record.stack_info:
+            rendered += "\n" + record.stack_info
+            record.stack_info = None
         record.msg = mask_for_log(rendered)
         record.args = None
+        return True
+
+
+SECRET_PATH_RX = re.compile(r"(/c/|/api/chat/)[^/?\s\"]+")
+SECRET_QUERY_RX = re.compile(r"((?:^|[?&])(?:token|key|api_key|tms_api_key)=)[^&\s\"]*", re.I)
+
+
+def redact_path(path: str) -> str:
+    return SECRET_QUERY_RX.sub(r"\1[REDACTED]", SECRET_PATH_RX.sub(r"\1[TOKEN]", path))
+
+
+class AccessLogFilter(logging.Filter):
+    """uvicorn's access log has its own handler: strip customer chat tokens and token query strings from paths."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple) and len(record.args) >= 3:
+            args = list(record.args)
+            args[2] = redact_path(str(args[2]))
+            record.args = tuple(args)
         return True
 
 
@@ -37,6 +66,12 @@ def _setup_logging() -> None:
     root.setLevel(os.getenv("LOG_LEVEL", "INFO"))
     for noisy in ("httpx", "httpcore", "anthropic"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+    access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, AccessLogFilter) for f in access.filters):
+        access.addFilter(AccessLogFilter())
+    err = logging.getLogger("uvicorn.error")
+    if not any(isinstance(f, PIIFilter) for f in err.filters):
+        err.addFilter(PIIFilter())
 
 
 log = logging.getLogger("app")
@@ -62,7 +97,9 @@ async def lifespan(app: FastAPI):
     if settings.register_webhook and settings.public_base_url and settings.tms_api_key:
         with contextlib.suppress(Exception):
             await client_for(settings.tms_api_key).register_webhook(f"{settings.public_base_url}/api/webhooks/tms")
-    log.info("started: eval_hooks=%s poll=%s llm=%s", settings.eval_hooks_enabled, settings.poll_enabled, nlu_llm.enabled())
+    log.info("started: eval_hooks=%s poll=%s llm=%s model=%s opt_out_scope=%s ops_locked=%s", settings.eval_hooks_enabled,
+             settings.poll_enabled, nlu_llm.enabled(), settings.llm_model, settings.opt_out_scope,
+             not settings.ops_token and not settings.ops_allow_open)
     yield
     for t in tasks:
         t.cancel()
@@ -101,4 +138,6 @@ async def chat_page(token: str):
 
 @app.get("/healthz")
 async def health():
-    return {"ok": True, "llm": nlu_llm.enabled(), "eval_hooks": settings.eval_hooks_enabled}
+    return {"ok": True, "llm": nlu_llm.enabled(), "llm_last_call_failed": nlu_llm.last_error is not None,
+            "eval_hooks": settings.eval_hooks_enabled, "opt_out_scope": settings.opt_out_scope,
+            "ops_auth": bool(settings.ops_token)}

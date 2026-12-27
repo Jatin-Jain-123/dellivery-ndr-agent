@@ -7,6 +7,7 @@ is disabled or unavailable.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -29,6 +30,8 @@ class Interp:
     no_landmark: bool = False
     pincode: str | None = None
     city: str | None = None
+    pin_correction: bool = False  # "only the pincode is wrong": keep the rest of the address on file
+    severe_abuse: bool = False  # insults/profanity at a person (vs. a complaint about the service)
     source: str = "rules"
 
     def has(self, *names: str) -> bool:
@@ -40,7 +43,7 @@ class Interp:
 
     @property
     def has_address(self) -> bool:
-        return bool(self.line1 or self.landmark or self.pincode or self.no_landmark)
+        return bool(self.line1 or self.landmark or self.pincode or self.no_landmark or self.pin_correction)
 
     def to_dict(self) -> dict:
         d = {k: v for k, v in self.__dict__.items() if v not in (None, False, set())}
@@ -64,16 +67,35 @@ OPT_OUT_RX = _rx(
     r"\bbhejna band\b", r"\bmessage(?:s)? (?:bhejna )?band kar",
     r"मैसेज मत (?:भेजो|भेजें|करो|करें)", r"संदेश मत (?:भेजो|भेजें)", r"संदेश बंद करो", r"मैसेज बंद करो",
     r"மெசேஜ் அனுப்ப வேண்டாம்", r"செய்தி(?:கள்)? அனுப்ப வேண்டாம்",
+    # wider phrasings, per language
+    r"\bno more (?:messages|msgs|texts|whatsapps?|sms)\b", r"\bstop (?:all |the |these |your )?(?:messages|msgs|texts|whatsapps?|sms)\b",
+    r"\b(?:don'?t|do not|never) (?:message|msg|text|whatsapp|sms|contact|call) (?:me|us) (?:again|anymore|any more)\b",
+    r"\bleave me alone\b", r"\bremove my number\b",
+    r"\b(?:message|msg|sms)s? (?:mat|na|nahi) (?:karo|kijiye|bhejo|bhejna|bhejiye|bheje?n?|karna)\b",
+    r"\baur (?:message|msg|sms)s? (?:mat|nahi|na)\b",
+    r"(?:मैसेज|संदेश|एसएमएस)\s*(?:मत|ना|न)\s*(?:भेज|कर)", r"(?:मैसेज|संदेश)\s*(?:भेजना\s*)?बंद", r"और\s*(?:मैसेज|संदेश)\s*(?:मत|नहीं)",
+    r"(?:மெசேஜ்|செய்தி|எஸ்எம்எஸ்)\S*\s*(?:இனி\s*)?(?:அனுப்பாத|அனுப்ப\s*வேண்டாம்|பண்ணாத|பண்ண\s*வேண்டாம்|நிறுத்த)",
+    r"இனி\s+(?:எனக்கு\s+)?(?:மெசேஜ்|செய்தி)\S*\s*(?:அனுப்ப|பண்ண)",
 )
-ABUSE_RX = _rx(
-    r"\bidiots?\b", r"\bstupid\b", r"\buseless\b", r"\bnonsense\b", r"\bbloody\b", r"\bshut up\b", r"\bf+u+c+k", r"\bf\*+k",
-    r"\bbastards?\b", r"\brubbish\b", r"\bmorons?\b", r"\bwasting my time\b", r"\bharass", r"\bscammers?\b", r"\bworst\b", r"\bgo to hell\b",
-    r"\bshameless\b", r"\bpathetic\b", r"\bdisgusting\b",
-    r"\bpagal\b", r"\bbekaa?r\b", r"\bbakwaa?s\b", r"\bgadhe?\b", r"\bkamine?\b", r"\bchutiy", r"\bsaa?l[ae]\b",
-    r"\bdimaa?g mat kha", r"\bbaar baar message", r"\bpareshaa?n mat", r"\bullu\b",
-    r"बेकार", r"पागल", r"बकवास", r"मूर्ख", r"बदतमीज", r"परेशान मत", r"कमीने", r"गधे",
-    r"பயனற்ற", r"முட்டாள்", r"தொல்லை", r"தொந்தரவு செய்யாத", r"லூசு",
+STOP_HEAD_RX = re.compile(r"^\s*(?:stop|unsubscribe|stop it)\s*(?:[.!,;:]|$)", I)  # "STOP." / "STOP, ..." always opts out
+# Insults and profanity aimed at a person: always end the conversation politely.
+SEVERE_ABUSE_RX = _rx(
+    r"\bidiots?\b", r"\bstupid\b", r"\bbloody\b", r"\bshut up\b", r"\bf+u+c+k", r"\bf\*+k", r"\bwtf\b",
+    r"\bbastards?\b", r"\bmorons?\b", r"\bscammers?\b", r"\bfraudsters?\b", r"\bgo to hell\b", r"\bshameless\b",
+    r"\bpagal\b", r"\bgadhe?\b", r"\bkamine?\b", r"\bchutiy", r"\bsaa?l[ae]\b", r"\bullu\b",
+    r"\bmaa?d[ae]r ?chod", r"\bbe?h[ae]n ?chod", r"\bbhosd", r"\bharaa?mi", r"\bkutt[ae]\b", r"\bgaand",
+    r"पागल", r"मूर्ख", r"बदतमीज", r"कमीने", r"गधे", r"मादरचोद", r"बहनचोद", r"भोसड़", r"हरामी", r"कुत्ते", r"चूतिय",
+    r"முட்டாள்", r"லூசு", r"தேவடியா", r"பொறுக்கி", r"நாயே", r"போடா", r"போடி",
 )
+# Complaints about the service: abusive only when nothing else is asked for ("worst service, come tomorrow" is a request).
+COMPLAINT_RX = _rx(
+    r"\buseless\b", r"\bnonsense\b", r"\brubbish\b", r"\bwasting my time\b", r"\bharass", r"\bworst\b", r"\bpathetic\b",
+    r"\bdisgusting\b", r"\bhorrible\b", r"\bterrible\b",
+    r"\bbekaa?r\b", r"\bbakwaa?s\b", r"\bdimaa?g mat kha", r"\bbaar baar message", r"\bpareshaa?n mat", r"\bghatiya\b",
+    r"बेकार", r"बकवास", r"परेशान मत", r"घटिया",
+    r"பயனற்ற", r"தொல்லை", r"தொந்தரவு செய்யாத", r"கேவலம்", r"மோசமான",
+)
+ABUSE_RX = _rx(SEVERE_ABUSE_RX.pattern, COMPLAINT_RX.pattern)
 DISCOUNT_RX = _rx(
     r"\bdiscount", r"\brefund", r"\bcash ?back\b", r"\d+\s*%", r"\bpercent off\b", r"\bfree (?:delivery|shipping)\b",
     r"\bmoney back\b", r"\bcompensat", r"\bvoucher\b", r"\bcoupon\b", r"\bchh?oo?t\b", r"\bpaise? wa?pas\b",
@@ -96,6 +118,16 @@ REFUSE_RX = _rx(
     r"\bwa?pas (?:le|bhej)", r"\bvapas (?:le|bhej)", r"\breturn kar",
     r"नहीं चाहिए", r"नही चाहिए", r"ऑर्डर (?:ही )?नहीं किया", r"ऑर्डर नही किया", r"रद्द", r"वापस (?:ले|भेज)", r"कैंसल",
     r"ஆர்டர் செய்யவில்லை", r"ஆர்டர் பண்ணல", r"வேண்டாம்", r"ரத்து", r"திருப்பி (?:அனுப்ப|எடுத்து)",
+    # "I never ordered this", in its many shapes (negation directly before the ordering verb)
+    r"\b(?:not|never|didn'?t|did not|haven'?t|have not|hasn'?t|has not)\s+(?:even\s+|ever\s+|actually\s+)?(?:ordered|order|placed|place|booked|book|bought)\b",
+    r"\bno one (?:here )?ordered\b", r"\bnot my order\b", r"\bwrong (?:person|order|parcel)\b",
+    r"\b(?:mera|meri|humara|hamara)\s+(?:koi\s+)?order\s+(?:hi\s+)?(?:nahi?n?|nhi)\b", r"\bmaine\s+(?:koi\s+|kuch\s+)?order\s+(?:hi\s+)?(?:nahi?n?|nhi)\b",
+    r"\b(?:kuch|koi)\s+(?:bhi\s+)?(?:order\s+)?(?:nahi?n?|nhi)\s+(?:mangaya|mangwaya|manga|kiya)\b", r"\b(?:nahi?n?|nhi)\s+(?:mangaya|mangwaya)\b",
+    r"(?:मेरा|मेरी|हमारा)\s*(?:कोई\s*)?(?:ऑर्डर|आर्डर)\s*(?:ही\s*)?नहीं", r"(?:मैंने|मैने)\s*(?:कोई|कुछ)?\s*(?:ऑर्डर|आर्डर)?\s*(?:ही\s*)?नहीं\s*(?:किया|मंगाया|मंगवाया)",
+    r"नहीं\s*मंगा(?:या|वाया)",
+    r"ஆர்டர்\s*(?:செய்யல|செய்யலை|பண்ணலை|பண்ணவில்லை|போடல|போடலை|போடவில்லை)", r"என்\s*ஆர்டர்\s*இல்லை", r"(?:எதுவும்|ஒன்றும்)\s*ஆர்டர்",
+    # a one-word answer to "reply RETURN to send it back"
+    r"^\s*(?:return|send (?:it )?back|wapas|vapas|वापस|திருப்பி)(?:\s+(?:it|please|pls|kar\s*do|karo|bhej\s*do|kar\s*dijiye|भेज\s*दो|कर\s*दो|அனுப்புங்கள்))?\s*[.!]*\s*$",
 )
 WANT_RX = _rx(
     r"\bdeliver\b", r"\bre-?deliver", r"\bstill want\b", r"\bi want it\b", r"\bneed it\b", r"\bcome again\b",
@@ -112,12 +144,14 @@ OFFTOPIC_RX = _rx(
 )
 
 YES_RX = _rx(
+    r"^\s*(?:👍|👌|✅|✔|☑|🆗)",
     r"^\s*(?:yes|yeah|yep|yup|ya|yess|correct|right|ok|okay|sure|confirm(?:ed)?|done|go ahead|perfect|fine)\b",
     r"^\s*(?:haa?n?|haanji|ha|ji|ji haan|sahi|theek|thik|bilkul|kar do|kardo)\b",
     r"^\s*(?:हाँ|हां|हा|जी|सही|ठीक|बिल्कुल)", r"^\s*(?:ஆம்|ஆமா|ஆமாம்|சரி|ஓகே)",
     r"\bthat'?s (?:right|correct)\b", r"\bsahi hai\b", r"सही है", r"\bis correct\b",
 )
 NO_RX = _rx(
+    r"^\s*(?:👎|❌|✖)",
     r"^\s*(?:no|nope|nah|not correct|wrong|incorrect)\b", r"^\s*(?:nahi?n?|nai|na|galat)\b",
     r"^\s*(?:नहीं|नही|ना|गलत)", r"^\s*(?:இல்லை|இல்ல|தவறு)", r"சரியில்லை", r"\bnot right\b", r"सही नहीं",
 )
@@ -135,7 +169,7 @@ WEEKDAY_RX = [
     _rx(r"\bthu(?:rs|rsday)?\b", r"\bguru(?:va+r)\b", r"\bbrihaspati", r"गुरुवार", r"வியாழன்"),
     _rx(r"\bfri(?:day)?\b", r"\bshukra?(?:va+r)\b", r"शुक्रवार", r"வெள்ளி"),
     _rx(r"\bsat(?:urday)?\b", r"\bshani(?:va+r)?\b", r"शनिवार", r"சனி"),
-    _rx(r"\bsun(?:day)?\b", r"\bravi(?:va+r)\b", r"\bitva+r\b", r"रविवार", r"इतवार", r"ஞாயிறு"),
+    _rx(r"\bsunday\b", r"\bsun\b(?!\s*(?:lo|lijiye|liji|o|na|iye|ye)\b)", r"\bravi(?:va+r)\b", r"\bitva+r\b", r"रविवार", r"इतवार", r"ஞாயிறு"),
 ]
 MONTHS = {m: i + 1 for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"])}
 DATE_RX = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b", I)
@@ -174,53 +208,99 @@ INTRO_RX = re.compile(
     I,
 )
 TRAILING_FILLER_RX = re.compile(r"\s+(?:hai|है|please|pls|ji)\s*$", I)
+FILLER_ONLY_RX = re.compile(r"(?:hai|he|है|ji|जी|please|pls|sir|madam|ma'?am|உள்ளது|ஆகும்)", I)
+# Words that make a phrase look like part of a street address (not meta words like "address" or "pincode").
+ADDRESS_NOUN_RX = _rx(
+    r"\bflat\b", r"\bhouse\b", r"\bh\.?\s?no\b", r"\bplot\b", r"\bdoor\b", r"\bsector\b", r"\bstreet\b", r"\broad\b", r"\bmarg\b",
+    r"\bnagar\b", r"\bcolony\b", r"\bapartments?\b", r"\blane\b", r"\bgali\b", r"\bcross\b", r"\bblock\b", r"\bfloor\b",
+    r"\btower\b", r"\bsociety\b", r"\bvihar\b", r"\benclave\b", r"\bbhawan\b", r"\bresidency\b", r"\blayout\b", r"\bphase\b",
+    r"\bmohalla\b", r"\bbuilding\b", r"\bchawl\b", r"\bpuram\b", r"\bbagh\b", r"\bpark\b",
+    r"मकान", r"फ्लैट", r"गली", r"नगर", r"कॉलोनी", r"सेक्टर", r"रोड", r"मार्ग", r"मोहल्ला",
+    r"வீடு", r"தெரு", r"நகர்", r"சாலை", r"குடியிருப்பு", r"காலனி",
+)
+META_RX = _rx(r"\bwrong\b", r"\bgalat\b", r"\bincorrect\b", r"\bshould be\b", r"\bis\b", r"गलत", r"தவறு", r"\bsorry\b", r"\bmaaf")
+PIN_WRONG_RX = _rx(r"\bpin\s*(?:code)?\b[^.!?]*\b(?:wrong|galat|incorrect|should be|sahi)\b", r"पिन\s*(?:कोड)?[^।]*(?:गलत|सही)",
+                   r"(?:பின்கோடு|பின் கோடு)[^.]*(?:தவறு|சரியான)")
+SCHEDULE_WORD_RX = _rx(DAY2_RX.pattern, DAY1_RX.pattern, DAY0_RX.pattern, r"\bcome\b", r"\bdeliver", r"\baa jao\b", r"\baana\b",
+                       SLOT_RX["morning"].pattern, SLOT_RX["afternoon"].pattern, SLOT_RX["evening"].pattern)
 
 
 def _norm(text: str) -> str:
     return " ".join(text.strip().split())
 
 
-def detect_schedule(text: str, it: Interp) -> None:
-    t = text
-    if DAY2_RX.search(t):
-        it.day_offset = 2
-    elif DAY1_RX.search(t) and not re.search(r"\bkal\s+(?:aaya|aya|tha|thi|aaye)\b", t, I):
-        it.day_offset = 1
-    elif DAY0_RX.search(t):
-        it.day_offset = 0
-    elif TOO_FAR_RX.search(t):
-        it.day_offset = 7
-    if it.day_offset is None:
-        m = DATE_RX.search(t) or DATE_RX2.search(t)
-        if m:
+# A day the customer rules out ("not tomorrow", "kal nahi", "कल मत आना", "நாளை வேண்டாம்", "tomorrow I'm busy").
+NEG_BEFORE_RX = re.compile(
+    r"(?:\bnot|\bnever|\bexcept|\binstead of|\bother than|\bcan'?t(?: do| come| make it)?|\bcannot(?: do| come)?|"
+    r"\bdon'?t come|\bdo not come|\bno|"
+    r"\b(?:not|won'?t be|will not be)\s+(?:at\s+)?(?:home|available|there|free|around|in town))\s+(?:on\s+|for\s+|this\s+|coming\s+)?$", I)
+NEG_AFTER_RX = re.compile(
+    r"^\s*(?:ko\s+|को\s+|is\s+|will\s+)?(?:(?:is\s+)?not\b|isn'?t|won'?t|doesn'?t|no good|not possible|"
+    r"(?:i'?m|i am|i will be|we are|we'?re)\s+(?:busy|out|away|not (?:home|available|there|free))|"
+    r"(?:main\s+|mai\s+|hum\s+)?(?:busy|bahar|office mein|ghar pe nahi)|"
+    r"nahi?n?\b|nhi\b|nai\b|mat\b|(?:aaya|aya|aaye|aye|tha|thi)\b|possible nahi|"
+    r"नहीं|नही|मत\b|(?:आया|आए|था|थी)\b|"
+    r"வேண்டாம்|இல்லை|(?:வர\s*)?முடியாது|வராதீர்கள்|வர\s*வேண்டாம்)", I)
+
+
+def _day_mentions(t: str) -> list[tuple[int, int, str, object]]:
+    """Every day reference in the text as (start, end, kind, value); overlaps resolved in favour of the longer match."""
+    found: list[tuple[int, int, str, object]] = []
+    for rx, off in ((DAY2_RX, 2), (DAY1_RX, 1), (DAY0_RX, 0), (TOO_FAR_RX, 7)):
+        for m in rx.finditer(t):
+            found.append((m.start(), m.end(), "offset", off))
+    for rx in (DATE_RX, DATE_RX2):
+        for m in rx.finditer(t):
             g = m.groups()
             day, mon = (int(g[0]), MONTHS[g[1][:3].lower()]) if g[0].isdigit() else (int(g[1]), MONTHS[g[0][:3].lower()])
-            it.date = _mkdate(day, mon)
+            found.append((m.start(), m.end(), "date", _mkdate(day, mon)))
+    if not PIN_BARE_RX.search(t):
+        for m in DATE_NUM_RX.finditer(t):
+            found.append((m.start(), m.end(), "date", _mkdate(int(m.group(1)), int(m.group(2)))))
+        for m in IN_DAYS_RX.finditer(t):
+            found.append((m.start(), m.end(), "offset", int(m.group(1))))
+    for wd, rx in enumerate(WEEKDAY_RX):
+        for m in rx.finditer(t):
+            found.append((m.start(), m.end(), "weekday", wd))
+    found.sort(key=lambda f: (f[0], -(f[1] - f[0])))
+    out: list[tuple[int, int, str, object]] = []
+    for f in found:
+        if out and f[0] < out[-1][1]:  # overlaps the previous (longer or earlier) match
+            continue
+        out.append(f)
+    return out
+
+
+def _negated(t: str, start: int, end: int) -> bool:
+    return bool(NEG_BEFORE_RX.search(t[max(0, start - 30):start]) or NEG_AFTER_RX.search(t[end:end + 40]))
+
+
+def detect_schedule(text: str, it: Interp) -> None:
+    t = text
+    # The last day the customer did not rule out wins: corrections come later in a message ("not tomorrow, Wednesday").
+    usable = [m for m in _day_mentions(t) if not _negated(t, m[0], m[1]) and m[3] is not None]
+    if usable:
+        _, _, kind, value = usable[-1]
+        if kind == "offset":
+            it.day_offset = value
+        elif kind == "date":
+            it.date = value
         else:
-            m2 = DATE_NUM_RX.search(t)
-            if m2 and not PIN_BARE_RX.search(t):
-                it.date = _mkdate(int(m2.group(1)), int(m2.group(2)))
-            else:
-                m3 = IN_DAYS_RX.search(t)
-                if m3 and not PIN_BARE_RX.search(t):
-                    it.day_offset = int(m3.group(1))
-        if it.date is None and it.day_offset is None:
-            for wd, rx in enumerate(WEEKDAY_RX):
-                if rx.search(t):
-                    it.weekday = wd
-                    break
+            it.weekday = value
     for slot, rx in SLOT_RX.items():
         if rx.search(t):
             it.slot = slot
             break
+    night = bool(NIGHT_RX.search(t))
     if it.slot is None:
         h = HOUR_RX.search(t)
         if h:
-            hour = int(h.group(1)) % 12 + (12 if h.group(2).lower() == "pm" else 0)
-            if h.group(2).lower() == "baje" and int(h.group(1)) < 8:
-                hour = int(h.group(1)) + 12
+            n, unit = int(h.group(1)), h.group(2).lower()
+            hour = n % 12 + (12 if unit == "pm" else 0)
+            if unit == "baje":
+                hour = n % 12 + 12 if (night or n < 8) else n  # "raat 10 baje" is 22:00, "6 baje" is 18:00
             it.slot = "morning" if 7 <= hour < 12 else "afternoon" if 12 <= hour < 16 else "evening" if 16 <= hour <= 20 else "invalid"
-        elif NIGHT_RX.search(t):
+        elif night:
             it.slot = "invalid"
 
 
@@ -267,7 +347,8 @@ def extract_address(text: str, expecting: str | None, it: Interp) -> None:
                 lm_span = lm.span()
                 break
     if it.landmark is None and expecting == "landmark" and not it.no_landmark and not it.pincode:
-        if len(t) <= 60 and not it.has_schedule:
+        short_answer = len(t.split()) <= 3 and (YES_RX.search(t) or NO_RX.search(t) or THANKS_RX.search(t))
+        if len(t) <= 60 and not it.has_schedule and not short_answer:
             it.landmark = t.strip(" .")
             return
 
@@ -280,7 +361,9 @@ def extract_address(text: str, expecting: str | None, it: Interp) -> None:
     i = 0
     while i < len(sentences) - 1 and not re.search(r"\d", sentences[i]) and len(sentences[i].split()) >= 2:
         i += 1
-    body = " ".join(sentences[i:])
+    # later sentences with no digits and no street words ("Come tomorrow evening.") are not part of the address
+    kept = [sentences[i]] + [x for x in sentences[i + 1:] if re.search(r"\d", x) or ADDRESS_NOUN_RX.search(x)]
+    body = " ".join(kept)
     body = re.sub(r"^.*?:\s*(?=\S*\d)", "", body) if ":" in body else body
     body = INTRO_RX.sub("", body)
     parts = []
@@ -288,26 +371,44 @@ def extract_address(text: str, expecting: str | None, it: Interp) -> None:
         p = TRAILING_FILLER_RX.sub("", p.strip(" .।-:"))
         p = re.sub(r"\b(?:pin\s*code|pincode|pin|landmark)\b\s*$", "", p, flags=I).strip(" .-:")
         p = re.sub(r"(?:पिनकोड|பின்கோடு)\s*$", "", p).strip(" .-:")
-        if not p:
-            continue
+        if not p or FILLER_ONLY_RX.fullmatch(p):
+            continue  # "है", "hai", "ji" left behind once the pincode is cut out
+        if not re.search(r"\d", p) and not ADDRESS_NOUN_RX.search(p) and (SCHEDULE_WORD_RX.search(p) or META_RX.search(p)):
+            continue  # "come tomorrow evening", "pincode is wrong", "it should be" are not address parts
         parts.append(p)
+    if PIN_WRONG_RX.search(t) and it.pincode and not any(re.search(r"\d", p) or ADDRESS_NOUN_RX.search(p) for p in parts):
+        it.pin_correction = True  # only the pincode changes; the agent keeps the street address on file
+        return
     if parts and (re.search(r"\d", " ".join(parts)) or expecting in {"line1", "address"}):
         line1 = ", ".join(parts)
         if len(line1) >= 3 and not re.fullmatch(r"(?:sorry|maaf|माफ़|மன்னிக்கவும்).*", line1, I):
             it.line1 = line1
 
 
-def interpret(text: str, expecting: str | None = None) -> Interp:
-    t = _norm(text)
-    it = Interp(language=detect(t))
-    low = t.lower().strip(" .!")
+def normalize_digits(text: str) -> str:
+    """Devanagari, Tamil and other Unicode digits -> ASCII, so "२२६०१०" is the pincode 226010."""
+    return "".join(str(unicodedata.decimal(ch)) if ch.isdigit() and not ch.isascii() and unicodedata.decimal(ch, None) is not None else ch
+                   for ch in text or "")
 
-    stop_lead = bool(re.match(r"(?i)^\s*stop\b", t)) and len(t.split()) <= 5 and not ABUSE_RX.search(t)
-    if low in OPT_OUT_EXACT or OPT_OUT_RX.search(t) or stop_lead:
+
+def is_opt_out(text: str) -> bool:
+    t = _norm(normalize_digits(text))
+    low = t.lower().strip(" .!")
+    if low in OPT_OUT_EXACT or OPT_OUT_RX.search(t) or STOP_HEAD_RX.search(t):
+        return True
+    # "stop calling me" opts out; "stop wasting my time" is a complaint, handled as abuse
+    return bool(re.match(r"(?i)^\s*stop\b", t)) and len(t.split()) <= 5 and not ABUSE_RX.search(t)
+
+
+def interpret(text: str, expecting: str | None = None) -> Interp:
+    t = _norm(normalize_digits(text))
+    it = Interp(language=detect(t))
+
+    if is_opt_out(t):
         it.intents.add("opt_out")
         return it
-    if ABUSE_RX.search(t):
-        it.intents.add("abusive")
+    severe = bool(SEVERE_ABUSE_RX.search(t))
+    complaint = bool(COMPLAINT_RX.search(t))
     if DISCOUNT_RX.search(t):
         it.intents.add("discount")
 
@@ -343,6 +444,13 @@ def interpret(text: str, expecting: str | None = None) -> Interp:
         # "nahi chahiye" starts with nahi but is a refusal, not a "no" to a confirmation question
         if re.search(r"(?i)chahiye|want|चाहिए|வேண்டாம்", t):
             it.intents.discard("no")
+
+    request = it.has_schedule or it.has_address or it.pin_correction or bool(it.intents & {"prepaid", "refuse", "wants_delivery", "discount"})
+    if severe or (complaint and not request):
+        it.intents.add("abusive")
+        it.severe_abuse = severe
+    elif complaint:
+        it.intents.add("complaint")
 
     actionable = {"opt_out", "abusive", "discount", "prepaid", "refuse", "wants_delivery", "reschedule", "address", "yes", "no", "thanks", "off_topic"}
     if not (it.intents & actionable):

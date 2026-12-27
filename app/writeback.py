@@ -137,5 +137,27 @@ def _mark_ok(key: str, resp: dict) -> None:
                (db.dumps(resp), clock.iso(), key))
 
 
+def unresolved_for_ndr(ndr_id: str, action: str) -> list[dict]:
+    return db.query("SELECT * FROM writebacks WHERE ndr_id=? AND action=? AND status IN ('retry_pending','in_flight')", (ndr_id, action))
+
+
+async def settle(row: dict, tms: TMSClient, conversation_id: str) -> str:
+    """Decide a parked write by reading the shipment: 'landed' (its response was lost but the TMS shows it),
+    'superseded' (the TMS does not show it, so it never applied and will not be retried), or 'unknown'."""
+    payload = db.loads(row["payload_json"])
+    try:
+        shipment = await tms.get_shipment(row["awb"])
+    except TMSError:
+        return "unknown"
+    if _matches(row["action"], payload, shipment):
+        _mark_ok(row["idem_key"], shipment)
+        db.add_event(row["awb"], "WRITEBACK_RECONCILED", {"action": row["action"], "note": "parked write had landed"}, conversation_id)
+        return "landed"
+    db.execute("UPDATE writebacks SET status='superseded', updated_at=? WHERE idem_key=?", (clock.iso(), row["idem_key"]))
+    db.add_event(row["awb"], "WRITEBACK_SUPERSEDED", {"action": row["action"], "idempotency_key": row["idem_key"],
+                                                      "note": "not in the TMS; replaced by the customer's newer choice"}, conversation_id)
+    return "superseded"
+
+
 def pending_retries(max_attempts: int = 30) -> list[dict]:
     return db.query("SELECT * FROM writebacks WHERE status IN ('retry_pending','in_flight') AND attempts < ?", (max_attempts,))

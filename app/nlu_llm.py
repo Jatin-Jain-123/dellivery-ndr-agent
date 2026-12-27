@@ -49,7 +49,8 @@ You never write replies; the agent uses vetted templates.
 Customers write English, Hindi in Devanagari ("hi"), Hindi in Roman script ("hinglish") or Tamil ("ta"),
 often mixed with English words.
 
-Privacy: numbers, names, phones and links are replaced with tokens such as <N1>, <NAME1>, <PHONE1>.
+Privacy: numbers, names, phones, links and known address text are replaced with tokens such as <N1>, <NAME1>,
+<PHONE1>, <ADDR1>.
 Copy tokens exactly into fields (e.g. address_line1 "Flat <N1>, Shanti Apartments"); never invent digits.
 
 Fields
@@ -62,7 +63,8 @@ Fields
   refuse: does not want the order, never ordered it, wants it cancelled or returned.
   yes / no: answers the agent's yes/no confirmation question.
   discount: asks for a discount, refund, cashback, free delivery or any price concession.
-  abusive: insults, swearing or harassment aimed at the company or agent.
+  abusive: insults, swearing or harassment aimed at people. A complaint about the service that also asks
+    for something ("worst service, deliver tomorrow") is NOT abusive: report the request instead.
   off_topic: unrelated to this delivery (cricket, weather, product recommendations...).
   opt_out: asks to stop receiving messages (e.g. "STOP", "don't message me").
   thanks: only thanks / acknowledgement.
@@ -113,10 +115,15 @@ def cost_usd(model: str, usage) -> float:
     return (inp * pin + out * pout) / 1_000_000
 
 
+# Last failure of the LLM call, surfaced in the ops console (never contains customer text).
+last_error: dict | None = None
+
+
 async def interpret(text: str, *, reason_code: str, expecting: str | None, last_agent_message: str | None,
-                    customer_name: str | None) -> tuple[Interp | None, float]:
+                    customer_name: str | None, redact: list[str] | None = None) -> tuple[Interp | None, float]:
     """Returns (Interp or None on failure, cost in USD)."""
-    masker = Masker(names=[customer_name] if customer_name else [])
+    global last_error
+    masker = Masker(names=[customer_name] if customer_name else [], phrases=redact or [])
     masked_msg = masker.mask(text)
     masked_prev = masker.mask(last_agent_message or "")
     context = {
@@ -140,8 +147,16 @@ async def interpret(text: str, *, reason_code: str, expecting: str | None, last_
         else:
             resp = await client.messages.create(**kwargs)
     except Exception as e:  # network, auth, rate limit after SDK retries: fall back to rules
-        log.warning("llm call failed: %s", type(e).__name__)
+        status = getattr(e, "status_code", None)
+        detail = ""
+        body = getattr(e, "body", None)
+        if isinstance(body, dict):
+            err = body.get("error") if isinstance(body.get("error"), dict) else body
+            detail = str(err.get("message") or err.get("type") or "")[:200]
+        last_error = {"at": clock.iso(), "type": type(e).__name__, "status": status, "message": detail}
+        log.warning("llm call failed: %s status=%s %s", type(e).__name__, status, detail)
         return None, 0.0
+    last_error = None
     cost = cost_usd(settings.llm_model, resp.usage)
     if resp.stop_reason == "refusal":
         return None, cost

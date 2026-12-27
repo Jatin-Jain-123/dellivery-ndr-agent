@@ -38,11 +38,13 @@ def mask_for_log(text: str | None) -> str:
 
 
 class Masker:
-    def __init__(self, names: list[str] | None = None):
+    def __init__(self, names: list[str] | None = None, phrases: list[str] | None = None):
         self.map: dict[str, str] = {}
         self._rev: dict[str, str] = {}
-        self._n = {"N": 0, "PHONE": 0, "EMAIL": 0, "URL": 0, "NAME": 0}
+        self._n = {"N": 0, "PHONE": 0, "EMAIL": 0, "URL": 0, "NAME": 0, "ADDR": 0}
         self.names = [n for n in (names or []) if n and len(n) >= 3]
+        # known address text (street line, landmark) for this conversation; longest first so parts don't split it
+        self.phrases = sorted({p.strip() for p in (phrases or []) if p and len(p.strip()) >= 3}, key=len, reverse=True)
 
     def _tok(self, kind: str, value: str) -> str:
         if value in self._rev:
@@ -56,7 +58,10 @@ class Masker:
     def mask(self, text: str) -> str:
         if not text:
             return text
-        t = URL_RE.sub(lambda m: self._tok("URL", m.group()), text)
+        t = text
+        for phrase in self.phrases:
+            t = re.sub(re.escape(phrase), lambda m: self._tok("ADDR", m.group()), t, flags=re.I)
+        t = URL_RE.sub(lambda m: self._tok("URL", m.group()), t)
         t = EMAIL_RE.sub(lambda m: self._tok("EMAIL", m.group()), t)
         t = PHONE_RE.sub(lambda m: self._tok("PHONE", m.group()), t)
         for name in self.names:
@@ -68,7 +73,7 @@ class Masker:
 
     def unmask(self, value):
         if isinstance(value, str):
-            return re.sub(r"<(?:N|PHONE|EMAIL|URL|NAME)\d+>", lambda m: self.map.get(m.group(), m.group()), value)
+            return re.sub(r"<(?:N|PHONE|EMAIL|URL|NAME|ADDR)\d+>", lambda m: self.map.get(m.group(), m.group()), value)
         if isinstance(value, dict):
             return {k: self.unmask(v) for k, v in value.items()}
         if isinstance(value, list):

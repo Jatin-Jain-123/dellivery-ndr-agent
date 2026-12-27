@@ -54,16 +54,26 @@ def resolve(day_offset: int | None = None, iso_date: str | None = None, weekday:
     return None
 
 
+SLOT_LAST_START_HOUR = {"morning": 11, "afternoon": 15, "evening": 19}  # IST; a window needs at least an hour left
+
+
 def check(d: date) -> str | None:
-    """None if `d` is bookable, else an error code: SUNDAY | PAST | TOO_FAR."""
+    """None if `d` is bookable, else an error code: PAST | SUNDAY | TOO_FAR (Sunday first: it's the more useful reason)."""
     today = clock.today_ist()
     if d < today:
         return "PAST"
-    if d > today + timedelta(days=MAX_DAYS_AHEAD):
-        return "TOO_FAR"
     if d.weekday() == 6:
         return "SUNDAY"
+    if d > today + timedelta(days=MAX_DAYS_AHEAD):
+        return "TOO_FAR"
     return None
+
+
+def slot_passed(d: date, slot: str) -> bool:
+    """True if `slot` on `d` is today and too late to start."""
+    if d != clock.today_ist() or slot not in SLOT_LAST_START_HOUR:
+        return False
+    return clock.now_ist().hour >= SLOT_LAST_START_HOUR[slot]
 
 
 def fmt(d: date, lang: str) -> str:

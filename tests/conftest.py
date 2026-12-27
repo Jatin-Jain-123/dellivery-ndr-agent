@@ -18,6 +18,9 @@ SATURDAY = datetime(2026, 12, 26, 4, 0, tzinfo=timezone.utc)  # Sat 09:30 IST
 def fake():
     settings.llm_enabled = False
     settings.eval_hooks_enabled = True
+    settings.ops_allow_open = True  # tests drive the ops API without a token; auth is tested separately
+    settings.ops_token = ""
+    settings.opt_out_scope = "phone"
     settings.db_path = ":memory:"
     clock.freeze(MONDAY)
     db.connect(":memory:")

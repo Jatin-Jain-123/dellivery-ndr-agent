@@ -62,6 +62,14 @@
 </style>
 </head>
 <body>
+<div id="login" style="display:none;position:fixed;inset:0;background:rgba(25,25,25,.45);z-index:10;align-items:center;justify-content:center">
+  <form id="login-form" style="background:#fff;border-radius:10px;padding:22px;min-width:320px;display:flex;flex-direction:column;gap:10px">
+    <b>Dellivery · NDR desk</b>
+    <span id="login-msg" class="small muted"></span>
+    <input id="login-token" type="password" placeholder="Ops token" autocomplete="current-password" aria-label="Ops token">
+    <button class="primary">Open console</button>
+  </form>
+</div>
 <header>
   <h1>Dellivery · NDR desk</h1>
   <span class="pill" id="cfg-llm">LLM: …</span>
@@ -106,8 +114,11 @@
 
 <script>
 const params = new URLSearchParams(location.search);
-const OPS_TOKEN = params.get('token') || localStorage.getItem('opsToken') || '';
-if (params.get('token')) localStorage.setItem('opsToken', params.get('token'));
+// The token is sent only in the X-Ops-Token header. A link may carry it in the fragment (#token=...),
+// which browsers never send to the server, so it stays out of access logs.
+const frag = new URLSearchParams(location.hash.slice(1));
+if (frag.get('token')) { sessionStorage.setItem('opsToken', frag.get('token')); history.replaceState(null, '', location.pathname); }
+let OPS_TOKEN = sessionStorage.getItem('opsToken') || '';
 let selected = null, tab = 'chat', agentName = localStorage.getItem('opsAgent') || 'ops-desk';
 
 const STATE = {
@@ -149,7 +160,7 @@ async function loadMetrics(){
     ['RTO confirmed', fmt(m.rto_confirmed), 'customer declined'],
     ['Needs ops', fmt(m.needs_ops), `${fmt(m.human_mode)} in human takeover`],
     ['Opted out', fmt(m.opted_out), `${fmt(m.closed_abusive)} closed for abuse`],
-    ['Median time to resolve', m.median_minutes_to_resolve != null ? `${m.median_minutes_to_resolve} min` : '–', 'NDR received → TMS write'],
+    ['Median time to resolve', m.median_minutes_to_resolve != null ? `${m.median_minutes_to_resolve} min` : '–', `first message → TMS write · ${m.median_minutes_from_failed_attempt != null ? Math.round(m.median_minutes_from_failed_attempt/60) + ' h from failed attempt' : ''}`],
     ['LLM cost / rescue', m.cost_per_rescued_inr != null ? `₹${m.cost_per_rescued_inr}` : '–', `₹${m.llm_cost_inr} total · ${fmt(m.llm_calls)} calls`],
   ];
   document.getElementById('kpis').innerHTML = tiles.map(([l,v,s]) =>
@@ -289,13 +300,30 @@ async function refreshAll(){
   if (selected && tab === 'chat') { try { await loadDetail(true); } catch (e) { console.error(e); } }  // timeline hits the TMS: manual only
 }
 
+function showLogin(locked){
+  const box = document.getElementById('login');
+  box.style.display = 'flex';
+  document.getElementById('login-msg').textContent = locked
+    ? 'The console is locked: the server has no OPS_TOKEN configured.'
+    : (OPS_TOKEN ? 'That token was not accepted.' : 'Enter the ops token to open the console.');
+  document.getElementById('login-form').onsubmit = ev => {
+    ev.preventDefault();
+    OPS_TOKEN = document.getElementById('login-token').value.trim();
+    sessionStorage.setItem('opsToken', OPS_TOKEN);
+    location.reload();
+  };
+}
+
 async function init(){
   try {
     const cfg = await api('/api/ops/config');
-    document.getElementById('cfg-llm').textContent = 'LLM: ' + cfg.llm_model;
+    const pill = document.getElementById('cfg-llm');
+    if (!cfg.llm_enabled) { pill.textContent = 'LLM: off (rules only)'; }
+    else if (cfg.llm_last_error) { pill.textContent = `LLM: ${cfg.llm_model} · ⚠ last call failed (${cfg.llm_last_error.status || cfg.llm_last_error.type})`; pill.title = cfg.llm_last_error.message || ''; }
+    else { pill.textContent = 'LLM: ' + cfg.llm_model; }
     document.getElementById('cfg-eval').textContent = 'Eval hooks: ' + (cfg.eval_hooks_enabled ? 'on' : 'off');
     if (!cfg.tms_key_configured) { document.getElementById('demo').disabled = true; document.getElementById('poll').disabled = true; document.getElementById('demo').title = 'Set TMS_API_KEY to enable'; }
-  } catch (e) { if (String(e).startsWith('Error: 401')) { const t = prompt('Ops token'); if (t) { localStorage.setItem('opsToken', t); location.reload(); } } }
+  } catch (e) { if (String(e).startsWith('Error: 401')) { showLogin(String(e).includes('locked')); return; } }
   ['q','f-state','f-reason','f-lang','f-outcome','f-mode','f-ops'].forEach(id => document.getElementById(id).addEventListener('input', loadList));
   document.getElementById('demo').onclick = async () => {
     const b = document.getElementById('demo'); b.disabled = true;

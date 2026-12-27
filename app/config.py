@@ -52,7 +52,7 @@ class Settings:
 
     # LLM
     llm_enabled: bool = field(default_factory=lambda: _bool("LLM_ENABLED", True))
-    llm_model: str = field(default_factory=lambda: os.getenv("LLM_MODEL", "claude-opus-5-5"))
+    llm_model: str = field(default_factory=lambda: os.getenv("LLM_MODEL", "claude-haiku-5-5"))
     llm_effort: str = field(default_factory=lambda: os.getenv("LLM_EFFORT", "low"))
     llm_timeout_s: float = field(default_factory=lambda: _float("LLM_TIMEOUT_S", 30.0))
     usd_inr: float = field(default_factory=lambda: _float("USD_INR", 88.0))
@@ -61,7 +61,13 @@ class Settings:
     db_path: str = field(default_factory=lambda: os.getenv("DB_PATH", "data/app.db"))
     brands_path: str = field(default_factory=lambda: os.getenv("BRANDS_PATH", "config/brands.json"))
     ops_contact: str = field(default_factory=lambda: os.getenv("OPS_CONTACT", "support@dellivery.example"))
-    ops_token: str = field(default_factory=lambda: os.getenv("OPS_TOKEN", ""))  # optional shared secret for ops APIs
+    ops_token: str = field(default_factory=lambda: os.getenv("OPS_TOKEN", ""))  # shared secret for the ops console/API
+    # Without OPS_TOKEN the ops API refuses every request, unless this local-development flag is on.
+    ops_allow_open: bool = field(default_factory=lambda: _bool("OPS_ALLOW_OPEN", False))
+    # Opt-out scope. "phone": STOP blocks every shipment for that phone number within the TMS tenant
+    # (right for real customers). "shipment": STOP blocks only that shipment, matching the TMS's own
+    # per-shipment flag (use on the sandbox, where every test NDR shares one phone number).
+    opt_out_scope: str = field(default_factory=lambda: os.getenv("OPT_OUT_SCOPE", "phone").strip().lower())
 
 
 settings = Settings()

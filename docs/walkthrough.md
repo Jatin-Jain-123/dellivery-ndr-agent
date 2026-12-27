@@ -2,24 +2,26 @@
 
 ## 1. Role-play: explaining a wrong reschedule to Ritu (ops head)
 
-**Scenario:** a customer wrote "not tomorrow, day after". The courier showed up tomorrow, the customer wasn't home, and the attempt failed again.
+*Rehearsal script. The bug class is real: before the audit fixes, the rules fallback read "not tomorrow, Wednesday" as tomorrow. Figures in [brackets] are placeholders to fill from the timeline on the day, not measured numbers.*
+
+**Scenario:** a customer wrote "not tomorrow, day after". The courier came tomorrow, nobody was home, and the attempt failed again.
 
 **Structure: own it, facts, impact, fix, prevention. No jargon.**
 
 > "Ritu, one of yesterday's rescheduled deliveries went to the wrong day, and that's on us. Here's exactly what happened.
 >
-> **What happened.** The customer for AWB …123 wrote 'not tomorrow, day after'. The agent read that as 'tomorrow'. It then asked: 'Confirm: tomorrow, Tuesday 29 Dec, evening. Correct?' The customer replied 'ok'. So the TMS got Tuesday, and the courier went Tuesday. All of this is on the shipment timeline: the message, what we understood, the confirmation, and the single write.
+> **What happened.** The customer for AWB [...] wrote 'not tomorrow, day after'. The agent read that as 'tomorrow' and asked: 'Confirm: tomorrow, Tuesday 29 Dec, evening. Correct?' The customer replied 'ok', so the TMS got Tuesday. All of it is on the shipment timeline: the message, what we understood, the confirmation, and the single write.
 >
-> **Impact.** One failed attempt; the parcel wasn't returned. This morning I searched every conversation since launch with negation plus a date, 'not X' or 'X nahi'. There were 14. I checked all 14 against what was written: this was the only wrong one.
+> **Impact.** One failed attempt; the parcel wasn't returned. I searched every conversation since launch that pairs a negation with a day ('not X', 'X nahi', 'X வேண்டாம்') and checked each against what we wrote: [N] found, [N] wrong.
 >
-> **Fixed today.** Fatima's desk called the customer and rebooked Wednesday through the console. It used the same write path, so there's no double booking. The courier app shows Wednesday.
+> **Fixed today.** The desk rebooked Wednesday from the console, through the same idempotent write path, so there's no second booking.
 >
-> **Prevention.**
-> 1. The confirmation now repeats the customer's own words next to our reading, and names the date in full ('Wednesday 30 Dec').
-> 2. Any message with a negation and a date now goes through the language model, not the fast rules. I added this exact phrase and 20 variants in Hindi and Tamil to the test set that runs before every release.
-> 3. For the next two weeks, a desk agent reviews every reschedule where the confirmation was a one-word 'ok'.
+> **Prevention (built).**
+> 1. A day the customer rules out is now discarded, in all four languages ('not tomorrow', 'kal nahi', 'कल नहीं', 'நாளை வேண்டாம்', 'tomorrow I'm busy'), and the last day they did not rule out wins. The language model gets the same instruction.
+> 2. Those phrasings and their variants are in the test suite that runs before every release, next to the 300 sample conversations.
+> 3. The read-back always names the weekday and date in full, so 'ok' confirms something concrete.
 >
-> I'll send you the rate of wrong reschedules weekly. Right now it's 1 in 412."
+> **Prevention (proposed for week 1).** A desk agent reviews every reschedule confirmed with a one-word 'ok' for two weeks. I'll send you the wrong-reschedule rate weekly."
 
 **Principles:** don't blame the customer's "ok". Lead with a number, not "it's rare". Show the audit trail. Show a fix that's already done, not just promised.
 
@@ -34,7 +36,8 @@
 | **Web chat, not WhatsApp** | Realism of the channel | Shippable in 5 days; the channel is an adapter |
 | **SQLite, single instance** | Horizontal scale | Simplicity for a 4-week pilot; Postgres swap is mechanical |
 | **City kept, only pincode validated** | Inter-city moves | No unvalidated serviceability claims |
-| **Rules first, LLM second** | Some coverage of odd phrasing when no key | Works (100% on samples) with no LLM; STOP and abuse never depend on a vendor |
+| **Rules first, LLM second** | Some coverage of odd phrasing when no key | Works with no LLM (100% on the provided samples); STOP and insults never depend on a vendor |
+| **Address messages stay local** | LLM help on messy addresses | No street, building or landmark text reaches a third-party model |
 
 ## 3. What I'd measure in week 1
 

@@ -133,6 +133,16 @@ def _last_agent_text(conv_id: str) -> str | None:
     return row["text"] if row else None
 
 
+# ---- opt-out registry ----------------------------------------------------------------------------
+
+def is_opted_out(tms_key_ref: str, phash: str, awb: str) -> bool:
+    """Opt-outs never cross TMS tenants. Within a tenant the scope is a setting: by phone number
+    (real customers) or by shipment (sandbox, where every test NDR shares one phone number)."""
+    if settings.opt_out_scope == "shipment":
+        return bool(db.query_one("SELECT 1 FROM opt_outs WHERE tms_key_ref=? AND awb=?", (tms_key_ref, awb)))
+    return bool(db.query_one("SELECT 1 FROM opt_outs WHERE tms_key_ref=? AND phone_hash=?", (tms_key_ref, phash)))
+
+
 # ---- conversation start ------------------------------------------------------------------------
 
 async def start_conversation(ndr: dict, api_key: str, source: str, shipment: dict | None = None) -> tuple[dict, list[str]]:
@@ -158,8 +168,7 @@ async def start_conversation(ndr: dict, api_key: str, source: str, shipment: dic
     db.add_event(conv["awb"], "NDR_RECEIVED", {"ndr_id": ndr["ndr_id"], "reason": ndr.get("reason_code"), "remark": ndr.get("courier_remark"),
                                                "attempt_no": ndr.get("attempt_no"), "source": source}, conv_id)
 
-    opted = db.query_one("SELECT 1 FROM optouts WHERE phone_hash=?", (phash,)) or (shipment or {}).get("opted_out")
-    if opted:
+    if is_opted_out(ref, phash, conv["awb"]) or (shipment or {}).get("opted_out"):
         _save(conv, state="opted_out", outcome="opted_out")
         db.add_event(conv["awb"], "CONTACT_SKIPPED", {"reason": "customer opted out earlier"}, conv_id)
         return conv, []
@@ -221,11 +230,15 @@ async def handle_customer_message(conv_id: str, text: str) -> list[str]:
         if conv["state"] == "opted_out":
             db.add_event(conv["awb"], "IGNORED_AFTER_OPT_OUT", {}, conv_id)
             return []
-        if conv["mode"] == "human":
-            _save(conv, needs_ops=1)
-            return []
         try:
-            replies = await _respond(conv, text)
+            if nlu.is_opt_out(text):
+                # STOP is honoured in every state and mode, before anything else, without a model call.
+                replies = await _opt_out(conv)
+            elif conv["mode"] == "human":
+                _save(conv, needs_ops=1)
+                return []
+            else:
+                replies = await _respond(conv, text)
         except Exception:
             log.exception("agent failure on %s", conv_id)
             db.add_event(conv["awb"], "AGENT_ERROR", {}, conv_id)
@@ -243,7 +256,8 @@ async def _respond(conv: dict, text: str) -> list[str]:
     draft = db.loads(conv.get("draft_json")) or {}
     expecting = "confirm" if conv["state"] == "awaiting_confirmation" else draft.get("expecting")
     u = await nlu.understand(text, expecting=expecting, reason_code=conv["reason_code"],
-                             last_agent_message=_last_agent_text(conv["id"]), customer_name=conv.get("customer_name"))
+                             last_agent_message=_last_agent_text(conv["id"]), customer_name=conv.get("customer_name"),
+                             redact=_address_strings(conv))
     it = u.interp
     if u.used_llm:
         db.execute("UPDATE conversations SET llm_calls=llm_calls+1, llm_cost_usd=llm_cost_usd+? WHERE id=?", (u.llm_cost_usd, conv["id"]))
@@ -340,6 +354,19 @@ async def _respond(conv: dict, text: str) -> list[str]:
     return [_say(conv, "redirect", question=_question(conv))]
 
 
+def _address_strings(conv: dict) -> list[str]:
+    """Address fragments known for this conversation; masked before any text goes to the LLM."""
+    vals: list[str] = []
+    sources = [db.loads(conv.get("address_json")) or {}, db.loads(conv.get("draft_json")) or {},
+               (db.loads(conv.get("pending_json")) or {}).get("payload") or {}]
+    for src in sources:
+        for k in ("line1", "landmark"):
+            v = (src.get(k) or "").strip() if isinstance(src, dict) else ""
+            if len(v) >= 3:
+                vals.append(v)
+    return vals
+
+
 def _safe_fields(it: Interp) -> dict:
     """Timeline-safe summary of what we understood (no raw address text)."""
     d = {}
@@ -407,6 +434,12 @@ def _schedule_flow(conv: dict, it: Interp) -> list[str]:
         return [_say(conv, "bad_slot")]
     day = date.fromisoformat(draft["day"]) if draft.get("day") else None
     slot = draft.get("slot")
+    if day and slot and dates.slot_passed(day, slot):
+        draft.pop("slot", None)
+        draft["expecting"] = "schedule"
+        _save(conv, state="collecting", draft_json=draft)
+        db.add_event(conv["awb"], "SLOT_REJECTED", {"date": day.isoformat(), "slot": slot, "reason": "SLOT_PASSED"}, conv["id"])
+        return [_say(conv, "slot_passed", slot=dates.slot_name(slot, conv["language"]))]
     if day and slot:
         _save(conv, draft_json=draft)
         payload = {"date": day.isoformat(), "slot": slot, "note": f"Customer confirmed via chat ({conv['language']})"}
@@ -437,6 +470,12 @@ async def _address_flow(conv: dict, it: Interp) -> list[str]:
             draft[f] = v
     if it.no_landmark:
         draft["no_landmark"] = True
+    if it.pin_correction and not draft.get("line1"):
+        on_file = db.loads(conv.get("address_json")) or {}
+        if on_file.get("line1"):
+            draft["line1"] = on_file["line1"]
+            if on_file.get("landmark") and not draft.get("landmark"):
+                draft["landmark"] = on_file["landmark"]
     if it.pincode:
         draft["pincode"] = it.pincode
         draft.pop("pincode_ok", None)
@@ -504,13 +543,27 @@ async def _execute(conv: dict, pending: dict, by: str = "agent") -> list[str]:
     lang = conv["language"]
     if action == "reattempt":
         d = date.fromisoformat(payload["date"])
-        err = dates.check(d)
+        err = dates.check(d) or ("SLOT_PASSED" if dates.slot_passed(d, payload["slot"]) else None)
+        if err == "SLOT_PASSED":
+            _save(conv, state="collecting", pending_json=None, draft_json={"kind": "reattempt", "day": payload["date"], "expecting": "slot"})
+            return [_say(conv, "slot_passed", slot=dates.slot_name(payload["slot"], lang))]
         if err:  # e.g. the date rolled past midnight while we waited
             draft = {"kind": "reattempt", "slot": payload["slot"], "expecting": "day"}
             _save(conv, state="collecting", pending_json=None, draft_json=draft)
             return [_say(conv, f"bad_day_{err}")]
-        prior = [w for w in writeback.succeeded_for_ndr(conv["ndr_id"], "reattempt") if db.loads(w["payload_json"]).get("date") != payload["date"]
-                 or db.loads(w["payload_json"]).get("slot") != payload["slot"]]
+        key = writeback.idem_key(conv["ndr_id"], action, {k: v for k, v in payload.items() if k != "note"})
+        # A different re-attempt may be parked (TMS was down). It may already have landed with its response lost,
+        # so it is never simply dropped: read the shipment to settle it before booking anything else.
+        for w in writeback.unresolved_for_ndr(conv["ndr_id"], "reattempt"):
+            if w["idem_key"] == key:
+                continue
+            # an in-flight write from another conversation may still be on the wire: don't race it
+            other_live = w["status"] == "in_flight" and w["conversation_id"] != conv["id"]
+            verdict = "unknown" if other_live else await writeback.settle(w, _tms_for(conv), conv["id"])
+            if verdict == "unknown":
+                _save(conv, pending_json=None)
+                return [_handoff(conv, "earlier_reattempt_unresolved")]
+        prior = [w for w in writeback.succeeded_for_ndr(conv["ndr_id"], "reattempt") if w["idem_key"] != key]
         if prior:  # never double-book: a different re-attempt already exists for this NDR
             _save(conv, pending_json=None)
             return [_handoff(conv, "reattempt_already_booked")]
@@ -539,7 +592,10 @@ async def _execute(conv: dict, pending: dict, by: str = "agent") -> list[str]:
 
 
 def _complete(conv: dict, action: str, payload: dict, resp: dict, by: str) -> str:
-    _save(conv, state="completed", outcome=action, outcome_json=payload, pending_json=None, resolved_at=clock.iso(), needs_ops=0)
+    """Record the outcome and return the customer message. An opted-out conversation stays opted out:
+    the outcome is recorded, but callers must not send the returned text (check conv['state'])."""
+    state = "opted_out" if conv["state"] == "opted_out" else "completed"
+    _save(conv, state=state, outcome=action, outcome_json=payload, pending_json=None, resolved_at=clock.iso(), needs_ops=0)
     db.add_event(conv["awb"], "OUTCOME_RECORDED", {"outcome": action, "by": by}, conv["id"])
     lang = conv["language"]
     if action == "reattempt":
@@ -560,7 +616,8 @@ def _complete(conv: dict, action: str, payload: dict, resp: dict, by: str) -> st
 
 
 async def _opt_out(conv: dict) -> list[str]:
-    db.execute("INSERT OR IGNORE INTO optouts(phone_hash, awb, created_at) VALUES (?,?,?)", (conv["phone_hash"], conv["awb"], clock.iso()))
+    db.execute("INSERT OR IGNORE INTO opt_outs(tms_key_ref, phone_hash, awb, created_at) VALUES (?,?,?,?)",
+               (conv["tms_key_ref"], conv["phone_hash"], conv["awb"], clock.iso()))
     _save(conv, state="opted_out", outcome="opted_out", pending_json=None, resolved_at=clock.iso())
     db.add_event(conv["awb"], "OPTED_OUT", {}, conv["id"])
     res = await writeback.execute(conversation_id=conv["id"], ndr_id=conv["ndr_id"], awb=conv["awb"], action="opt_out",
@@ -618,19 +675,21 @@ async def tick() -> dict:
                     _handoff_no_reply(conv)
                 stats["handoffs"] += 1
     stale = clock.iso(now - timedelta(minutes=5))
-    for wb in writeback.pending_retries():
-        if wb["status"] == "in_flight" and wb["updated_at"] > stale:
+    for candidate in writeback.pending_retries():
+        if candidate["status"] == "in_flight" and candidate["updated_at"] > stale:
             continue
-        conv = db.get_conversation(wb["conversation_id"])
-        if not conv:
-            continue
-        async with _lock(conv["id"]):
+        async with _lock(candidate["conversation_id"]):
+            # re-read both inside the lock: a customer message may have settled or superseded this write meanwhile
+            wb = db.query_one("SELECT * FROM writebacks WHERE id=?", (candidate["id"],))
+            conv = db.get_conversation(candidate["conversation_id"])
+            if not wb or not conv or wb["status"] not in ("retry_pending", "in_flight"):
+                continue
             res = await writeback.execute(conversation_id=conv["id"], ndr_id=wb["ndr_id"], awb=wb["awb"], action=wb["action"],
                                           payload=db.loads(wb["payload_json"]), tms=_tms_for(conv))
             stats["retried"] += 1
             if res.ok and wb["action"] != "opt_out" and conv["state"] != "completed":
                 msg = _complete(conv, wb["action"], db.loads(wb["payload_json"]), res.response or {}, "retry")
-                if conv["mode"] == "agent" and conv["state"] != "opted_out":
+                if conv["mode"] == "agent" and conv["state"] == "completed":
                     _send(conv, msg)
     return stats
 
@@ -690,7 +749,7 @@ async def ops_action(conv_id: str, action: str, payload: dict, agent_name: str =
         res = await writeback.execute(conversation_id=conv_id, ndr_id=conv["ndr_id"], awb=conv["awb"], action=action, payload=payload, tms=_tms_for(conv))
         if res.ok:
             msg = _complete(conv, action, payload, res.response or {}, f"ops:{agent_name}")
-            if conv["state"] != "opted_out":
+            if conv["state"] == "completed":  # never message a customer who opted out
                 _send(conv, msg, sender="ops", meta={"by": agent_name})
             return {"ok": True, "response": res.response}
         return {"ok": False, "error": res.error_code, "deferred": res.deferred}
@@ -704,11 +763,14 @@ def metrics() -> dict:
     replied = [c for c in contacted if c["last_customer_at"]]
     resolved = [c for c in convs if c["outcome"] in (*RESCUE_OUTCOMES, "rto")]
     rescued = [c for c in convs if c["outcome"] in RESCUE_OUTCOMES]
-    ttr = []
+    ttr, ttr_attempt = [], []
     for c in resolved:
         a, b = clock.parse_iso(c["created_at"]), clock.parse_iso(c["resolved_at"])
         if a and b:
             ttr.append((b - a).total_seconds() / 60)
+        f = clock.parse_iso(c.get("attempted_at"))
+        if f and b and b >= f:
+            ttr_attempt.append((b - f).total_seconds() / 60)
     cost_usd = sum(c["llm_cost_usd"] or 0 for c in convs)
     cost_inr = cost_usd * settings.usd_inr
     by = lambda field: _group(convs, field)
@@ -725,7 +787,8 @@ def metrics() -> dict:
         "closed_abusive": sum(1 for c in convs if c["outcome"] == "closed_abusive"),
         "needs_ops": sum(1 for c in convs if c["needs_ops"]),
         "human_mode": sum(1 for c in convs if c["mode"] == "human"),
-        "median_minutes_to_resolve": round(median(ttr), 1) if ttr else None,
+        "median_minutes_to_resolve": round(median(ttr), 1) if ttr else None,  # first message -> TMS write
+        "median_minutes_from_failed_attempt": round(median(ttr_attempt), 1) if ttr_attempt else None,  # courier NDR -> TMS write
         "outcomes": _count(convs, "outcome"),
         "states": _count(convs, "state"),
         "by_reason": by("reason_code"),
