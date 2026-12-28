@@ -161,6 +161,7 @@ async function loadMetrics(){
     ['Needs ops', fmt(m.needs_ops), `${fmt(m.human_mode)} in human takeover`],
     ['Opted out', fmt(m.opted_out), `${fmt(m.closed_abusive)} closed for abuse`],
     ['Median time to resolve', m.median_minutes_to_resolve != null ? `${m.median_minutes_to_resolve} min` : '–', `first message → TMS write · ${m.median_minutes_from_failed_attempt != null ? Math.round(m.median_minutes_from_failed_attempt/60) + ' h from failed attempt' : ''}`],
+    ['Simulated calls', fmt(m.voice ? m.voice.placed : 0), m.voice ? `${fmt(m.voice.answered)} answered · ${fmt(m.voice.rescued)} rescued · ${fmt(m.voice.missed)} missed` : ''],
     ['LLM cost / rescue', m.cost_per_rescued_inr != null ? `₹${m.cost_per_rescued_inr}` : '–', `₹${m.llm_cost_inr} total · ${fmt(m.llm_calls)} calls`],
   ];
   document.getElementById('kpis').innerHTML = tiles.map(([l,v,s]) =>
@@ -212,7 +213,9 @@ async function loadDetail(keepInput){
         </div>
         <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end">
           ${human ? `<button id="release">Hand back to bot</button>` : `<button class="primary" id="takeover" ${c.state==='opted_out'?'disabled':''}>Take over</button>`}
+          <button id="call-btn" title="Rings the customer's chat page with a keypad call (no phone network)" ${(['awaiting_reply','collecting','awaiting_confirmation'].includes(c.state) && !human) ? '' : 'disabled'}>📞 Simulated call</button>
           <a class="small" href="/c/${esc(c.token)}" target="_blank" rel="noopener">Open customer chat ↗</a>
+          <span class="small muted" id="call-msg">${(c.calls||[]).length ? 'Calls: ' + c.calls.map(k => esc(k.outcome || k.status)).join(', ') : ''}</span>
         </div>
       </div>
     </div>
@@ -228,6 +231,12 @@ async function loadDetail(keepInput){
        <button class="primary" id="compose-send" ${c.state==='opted_out'?'disabled':''}>Send</button></div><div id="compose-warn" class="warn" style="padding:0 12px 8px"></div>` : ''}`;
   el.querySelectorAll('.tab').forEach(b => b.onclick = () => { tab = b.dataset.tab; loadDetail(); });
   const tk = document.getElementById('takeover'); if (tk) tk.onclick = async () => { await api(`/api/ops/conversations/${c.id}/takeover`, {method:'POST', body: JSON.stringify({agent: agentName})}); refreshAll(); };
+  const cb = document.getElementById('call-btn'); if (cb) cb.onclick = async () => {
+    cb.disabled = true;
+    try { await api(`/api/ops/conversations/${c.id}/call`, {method:'POST', body: JSON.stringify({agent: agentName})});
+          document.getElementById('call-msg').textContent = 'Ringing the customer chat for 60 s: open it to answer.'; }
+    catch (e) { document.getElementById('call-msg').textContent = '✗ ' + e.message.replace(/^\d+: /, ''); cb.disabled = false; }
+  };
   const rl = document.getElementById('release'); if (rl) rl.onclick = async () => { await api(`/api/ops/conversations/${c.id}/release`, {method:'POST', body: JSON.stringify({agent: agentName})}); refreshAll(); };
   const pane = document.getElementById('pane');
   if (tab === 'chat') {

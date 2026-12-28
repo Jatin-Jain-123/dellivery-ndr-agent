@@ -28,6 +28,35 @@
   button { border:none; background:var(--head); color:#fff; border-radius:50%; width:44px; height:44px; font-size:18px; cursor:pointer; }
   button:disabled { opacity:.5; }
   .banner { text-align:center; font-size:12px; color:#54656f; padding:6px; background:#fff7d6; }
+  /* simulated call */
+  .phone { position:relative; }
+  #call { position:absolute; inset:0; background:linear-gradient(180deg,#0b3d36,#062521); color:#fff; display:none; flex-direction:column;
+          align-items:center; padding:28px 20px 22px; z-index:10; }
+  #call.on { display:flex; }
+  #call .sim { font-size:11.5px; background:rgba(255,255,255,.12); padding:4px 10px; border-radius:12px; }
+  #call .cav { width:84px; height:84px; border-radius:50%; background:#25d366; display:grid; place-items:center; font-size:34px; font-weight:700; margin:22px 0 10px; }
+  #call.ringing .cav { animation:pulse 1.2s infinite; }
+  @keyframes pulse { 0%{box-shadow:0 0 0 0 rgba(37,211,102,.6)} 70%{box-shadow:0 0 0 22px rgba(37,211,102,0)} 100%{box-shadow:0 0 0 0 rgba(37,211,102,0)} }
+  #call .cname { font-size:20px; font-weight:600; } #call .cstat { font-size:13px; opacity:.8; margin-top:4px; }
+  #caption { margin:16px 0 10px; height:150px; overflow-y:auto; background:rgba(255,255,255,.08); border-radius:10px;
+             padding:10px 12px; font-size:14px; line-height:1.45; width:100%; white-space:pre-wrap; }
+  #vnote { font-size:11.5px; opacity:.75; text-align:center; height:16px; overflow:hidden; }
+  .keys { display:grid; grid-template-columns:repeat(3, 64px); gap:12px; margin:10px 0 14px; }
+  .keys button { width:64px; height:64px; border-radius:50%; background:rgba(255,255,255,.14); font-size:24px; color:#fff; }
+  .keys button:active { background:rgba(255,255,255,.3); }
+  .crow { display:flex; gap:40px; margin-top:auto; }
+  .crow button { width:62px; height:62px; font-size:26px; }
+  .bans { background:#25d366 !important; } .bend { background:#e53935 !important; }
+  #call { overflow-y:auto; } #call > * { flex-shrink:0; }
+  @media (max-height: 720px) {
+    #call { padding:14px 16px 12px; }
+    #call .cav { width:56px; height:56px; font-size:24px; margin:10px 0 6px; }
+    #caption { margin:10px 0 6px; height:96px; }
+    .keys { grid-template-columns:repeat(3, 52px); gap:9px; margin:6px 0 8px; }
+    .keys button { width:52px; height:52px; font-size:20px; }
+    .crow { margin-top:10px; } .crow button { width:54px; height:54px; }
+  }
+  .bsmall { width:auto !important; height:auto !important; border-radius:16px !important; padding:6px 12px; font-size:12.5px !important; background:rgba(255,255,255,.14) !important; }
 </style>
 </head>
 <body>
@@ -39,6 +68,17 @@
   <div id="banner" class="banner" style="display:none"></div>
   <div id="log" aria-live="polite"></div>
   <div class="typing" id="typing">typing…</div>
+  <div id="call" role="dialog" aria-label="Call from Dellivery">
+    <div class="sim">Simulated call · no phone network · voice from your browser</div>
+    <div class="cav" id="cav">D</div>
+    <div class="cname" id="cname">Dellivery</div>
+    <div class="cstat" id="cstat">Incoming call…</div>
+    <div id="caption" aria-live="polite" style="display:none"></div>
+    <div id="vnote"></div>
+    <div class="keys" id="keys" style="display:none"></div>
+    <div style="display:flex;gap:8px" id="ctools"></div>
+    <div class="crow" id="crow"></div>
+  </div>
   <form id="f" autocomplete="off">
     <input id="txt" placeholder="Type a message" aria-label="Message">
     <button id="send" aria-label="Send">➤</button>
@@ -75,6 +115,7 @@ async function refresh(){
   const b = document.getElementById('banner');
   if (d.state === 'opted_out') { b.style.display='block'; b.textContent = 'You have opted out of messages for this order.'; }
   for (const m of d.messages) { if (m.id > lastId) { add(m); lastId = m.id; } }
+  syncCall(d.call);
 }
 
 document.getElementById('f').addEventListener('submit', async e => {
@@ -91,6 +132,106 @@ document.getElementById('f').addEventListener('submit', async e => {
     await refresh(); inp.focus();
   }
 });
+// ---- simulated voice call ------------------------------------------------------------------
+const callEl = document.getElementById('call');
+let call = null, callBusy = false, muted = false, startedAt = null, timer = null, closing = null;
+const LANGNAME = {'en-IN':'English', 'hi-IN':'Hindi', 'ta-IN':'Tamil'};
+
+function pickVoice(lang){
+  const vs = (window.speechSynthesis && speechSynthesis.getVoices()) || [];
+  return vs.find(v => v.lang === lang) || vs.find(v => v.lang.replace('_','-').startsWith(lang.slice(0,2)+'-'))
+      || (lang.startsWith('en') ? vs.find(v => v.lang.startsWith('en')) : null);
+}
+if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => {};
+
+function speak(text, onend){
+  if (!window.speechSynthesis) { document.getElementById('vnote').textContent = 'This browser cannot speak: read the prompt above.'; onend && setTimeout(onend, 4000); return; }
+  speechSynthesis.cancel();
+  const v = pickVoice(call.speech_lang);
+  if (!v) { document.getElementById('vnote').textContent = `No ${LANGNAME[call.speech_lang]||call.speech_lang} voice installed in this browser: showing the script instead.`;
+            onend && setTimeout(onend, 4000); return; }
+  document.getElementById('vnote').textContent = muted ? 'Voice muted: read the prompt above.' : '';
+  if (muted) { onend && setTimeout(onend, 3000); return; }
+  const u = new SpeechSynthesisUtterance(text); u.voice = v; u.lang = v.lang; u.rate = 0.95;
+  window._utterance = u;  // Chrome drops onend if the utterance is garbage-collected
+  if (onend) {
+    let done = false; const once = () => { if (!done) { done = true; onend(); } };
+    u.onend = once; u.onerror = once;
+    setTimeout(once, 2500 + 90 * text.length);  // and sometimes never fires it at all
+  }
+  speechSynthesis.speak(u);
+}
+
+function showCall(c, {say=true} = {}){
+  call = c;
+  callEl.className = 'on ' + c.status;
+  document.getElementById('cav').textContent = document.getElementById('av').textContent;
+  document.getElementById('cname').textContent = (document.getElementById('title').textContent || 'Dellivery').replace(' order · Dellivery', '') + ' · Dellivery';
+  const cap = document.getElementById('caption'), keys = document.getElementById('keys'), row = document.getElementById('crow'), tools = document.getElementById('ctools');
+  if (c.status === 'ringing') {
+    document.getElementById('cstat').textContent = 'Incoming call…';
+    cap.style.display = 'none'; keys.style.display = 'none'; tools.innerHTML = '';
+    row.innerHTML = '<button class="bend" id="c-decline" aria-label="Decline">✆</button><button class="bans" id="c-answer" aria-label="Answer">✆</button>';
+    document.getElementById('c-answer').onclick = () => callOp('answer');
+    document.getElementById('c-decline').onclick = () => callOp('hangup');
+    return;
+  }
+  cap.style.display = 'block'; cap.textContent = c.prompt || '';
+  if (c.status === 'in_progress') {
+    if (!startedAt) { startedAt = Date.now(); timer = setInterval(tickTimer, 1000); } tickTimer();
+    keys.style.display = 'grid';
+    keys.innerHTML = ['1','2','3','4','5','6','7','8','9','*','0','#'].map(k => `<button data-k="${k}" aria-label="Key ${k}">${k}</button>`).join('');
+    keys.querySelectorAll('button').forEach(b => b.onclick = () => callOp('key', b.dataset.k));
+    tools.innerHTML = `<button class="bsmall" id="c-replay">🔊 Repeat</button><button class="bsmall" id="c-mute">${muted?'🔈 Unmute':'🔇 Mute'}</button>`;
+    document.getElementById('c-replay').onclick = () => speak(call.prompt || '');
+    document.getElementById('c-mute').onclick = () => { muted = !muted; if (muted && window.speechSynthesis) speechSynthesis.cancel(); showCall(call, {say:false}); };
+    row.innerHTML = '<button class="bend" id="c-end" aria-label="End call">✆</button>';
+    document.getElementById('c-end').onclick = () => callOp('hangup');
+    if (say) speak(c.prompt || '');
+    else if (!document.getElementById('vnote').textContent) document.getElementById('vnote').textContent = 'Tap 🔊 Repeat to hear the prompt.';
+  } else if (c.status === 'completed') {
+    keys.style.display = 'none'; tools.innerHTML = ''; row.innerHTML = '';
+    document.getElementById('cstat').textContent = 'Call ending…';
+    clearInterval(timer);
+    const close = () => { if (closing) return; closing = setTimeout(endCall, 1200); };
+    if (say) speak(c.prompt || '', close); else close();
+  } else endCall();
+}
+
+function tickTimer(){
+  if (!startedAt) return;
+  const s = Math.floor((Date.now()-startedAt)/1000);
+  document.getElementById('cstat').textContent = `${String(Math.floor(s/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
+}
+
+function endCall(){
+  if (window.speechSynthesis) speechSynthesis.cancel();
+  clearInterval(timer); timer = null; startedAt = null; closing = null;
+  callEl.className = ''; call = null;
+  refresh();
+}
+
+async function callOp(op, digit){
+  if (!call || callBusy) return;
+  callBusy = true;
+  try {
+    const r = await fetch(`/api/chat/${token}/call/${op}`, {method:'POST', headers:{'Content-Type':'application/json'},
+                          body: JSON.stringify({call_id: call.id, digit: digit || ''})});
+    if (!r.ok) { endCall(); return; }
+    const d = await r.json();
+    if (op === 'hangup') { endCall(); return; }
+    showCall(d.call);
+  } finally { callBusy = false; }
+}
+
+function syncCall(c){
+  if (callBusy) return;
+  if (!c) { if (call && call.status !== 'completed') endCall(); return; }
+  if (call && call.id === c.id) return;           // already showing this call
+  if (c.status === 'ringing') showCall(c);
+  else if (c.status === 'in_progress') showCall(c, {say:false});  // page reloaded mid-call: no autoplay without a tap
+}
+
 refresh(); setInterval(() => { if (!busy) refresh(); }, 2000);
 </script>
 </body>

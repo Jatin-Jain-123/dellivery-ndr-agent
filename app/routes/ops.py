@@ -7,7 +7,7 @@ import random
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel
 
-from .. import agent, brands, db, nlu_llm, poller
+from .. import agent, brands, db, nlu_llm, poller, voice
 from ..config import settings
 from ..tms import TMSError, client_for
 
@@ -96,6 +96,8 @@ async def get_conversation(conv_id: str):
     conv["messages"] = db.query("SELECT id, direction, sender, text, created_at, meta_json FROM messages WHERE conversation_id=? ORDER BY id", (conv_id,))
     conv["writebacks"] = db.query("SELECT action, payload_json, idem_key, status, attempts, last_error, updated_at FROM writebacks WHERE conversation_id=? ORDER BY id", (conv_id,))
     conv["brand_config"] = brands.get(conv["brand"])
+    conv["calls"] = db.query("SELECT id, status, step, placed_by, outcome, created_at, answered_at, ended_at FROM calls "
+                             "WHERE conversation_id=? ORDER BY created_at", (conv_id,))
     return conv
 
 
@@ -144,6 +146,17 @@ async def action(conv_id: str, req: ActionReq):
         raise HTTPException(400, str(e))
 
 
+@router.post("/conversations/{conv_id}/call")
+async def place_call(conv_id: str, req: AgentReq):
+    """Ring the customer's chat page with a simulated keypad call (demo of the voice fallback)."""
+    try:
+        return {"call": await voice.place_call(conv_id, f"ops:{req.agent}")}
+    except KeyError:
+        raise HTTPException(404)
+    except voice.CallError as e:
+        raise HTTPException(409, str(e))
+
+
 @router.get("/metrics")
 async def metrics():
     return agent.metrics()
@@ -189,5 +202,7 @@ async def config():
         "opt_out_scope": settings.opt_out_scope,
         "reminder_after_s": settings.reminder_after_s,
         "handoff_after_reminder_s": settings.handoff_after_reminder_s,
+        "voice_enabled": settings.voice_enabled,
+        "voice_call_after_reminder_s": settings.voice_call_after_reminder_s,
         "brands": brands._load(),
     }

@@ -691,6 +691,9 @@ async def tick() -> dict:
                 msg = _complete(conv, wb["action"], db.loads(wb["payload_json"]), res.response or {}, "retry")
                 if conv["mode"] == "agent" and conv["state"] == "completed":
                     _send(conv, msg)
+    from . import voice  # imported here: voice builds on this module
+
+    stats.update(await voice.tick())
     return stats
 
 
@@ -760,7 +763,8 @@ async def ops_action(conv_id: str, action: str, payload: dict, agent_name: str =
 def metrics() -> dict:
     convs = db.query("SELECT * FROM conversations")
     contacted = [c for c in convs if c["last_agent_at"]]
-    replied = [c for c in contacted if c["last_customer_at"]]
+    answered_call = {r["conversation_id"] for r in db.query("SELECT DISTINCT conversation_id FROM calls WHERE answered_at IS NOT NULL")}
+    replied = [c for c in contacted if c["last_customer_at"] or c["id"] in answered_call]  # in chat, or by answering a call
     resolved = [c for c in convs if c["outcome"] in (*RESCUE_OUTCOMES, "rto")]
     rescued = [c for c in convs if c["outcome"] in RESCUE_OUTCOMES]
     ttr, ttr_attempt = [], []
@@ -794,9 +798,21 @@ def metrics() -> dict:
         "by_reason": by("reason_code"),
         "by_language": by("language"),
         "by_brand": by("brand"),
+        "voice": _voice_metrics(),
         "llm_calls": sum(c["llm_calls"] or 0 for c in convs),
         "llm_cost_inr": round(cost_inr, 2),
         "cost_per_rescued_inr": round(cost_inr / len(rescued), 2) if rescued else None,
+    }
+
+
+def _voice_metrics() -> dict:
+    calls = db.query("SELECT status, outcome, answered_at FROM calls")
+    return {
+        "placed": len(calls),
+        "answered": sum(1 for c in calls if c["answered_at"]),
+        "missed": sum(1 for c in calls if c["status"] == "missed"),
+        "rescued": sum(1 for c in calls if c["outcome"] in RESCUE_OUTCOMES),
+        "rto": sum(1 for c in calls if c["outcome"] == "rto"),
     }
 
 

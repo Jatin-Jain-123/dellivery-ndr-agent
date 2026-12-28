@@ -99,6 +99,20 @@ CREATE TABLE IF NOT EXISTS opt_outs (
     created_at TEXT NOT NULL,
     PRIMARY KEY (tms_key_ref, phone_hash, awb)
 );
+CREATE TABLE IF NOT EXISTS calls (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL,
+    awb TEXT NOT NULL,
+    status TEXT NOT NULL,
+    step TEXT,
+    ctx_json TEXT,
+    placed_by TEXT,
+    outcome TEXT,
+    created_at TEXT NOT NULL,
+    answered_at TEXT,
+    ended_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_calls_conv ON calls(conversation_id, created_at);
 CREATE TABLE IF NOT EXISTS seen_ndrs (
     tms_key_ref TEXT NOT NULL,
     ndr_id TEXT NOT NULL,

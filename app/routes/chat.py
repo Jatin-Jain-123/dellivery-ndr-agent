@@ -4,13 +4,18 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from .. import agent, db
+from .. import agent, db, voice
 
 router = APIRouter(prefix="/api/chat")
 
 
 class MsgReq(BaseModel):
     text: str
+
+
+class CallReq(BaseModel):
+    call_id: str
+    digit: str = ""
 
 
 def _conv(token: str) -> dict:
@@ -34,6 +39,7 @@ async def get_chat(token: str, after: int = 0):
         "mode": conv["mode"],
         "language": conv["language"],
         "messages": msgs,
+        "call": voice.view(voice.latest_call(conv["id"])),
     }
 
 
@@ -45,3 +51,30 @@ async def post_message(token: str, req: MsgReq):
         raise HTTPException(400, "empty message")
     replies = await agent.handle_customer_message(conv["id"], text)
     return {"messages": [{"text": r} for r in replies]}
+
+
+# ---- simulated voice call: the customer's side ------------------------------------------------------
+
+async def _call_op(fn, token: str, req: CallReq, *args):
+    conv = _conv(token)
+    try:
+        return {"call": await fn(conv["id"], req.call_id, *args)}
+    except voice.CallError as e:
+        raise HTTPException(409, str(e))
+
+
+@router.post("/{token}/call/answer")
+async def call_answer(token: str, req: CallReq):
+    return await _call_op(voice.answer, token, req)
+
+
+@router.post("/{token}/call/hangup")
+async def call_hangup(token: str, req: CallReq):
+    return await _call_op(voice.decline, token, req)
+
+
+@router.post("/{token}/call/key")
+async def call_key(token: str, req: CallReq):
+    if req.digit not in tuple("0123456789*#"):
+        raise HTTPException(400, "not a keypad key")
+    return await _call_op(voice.press, token, req, req.digit)

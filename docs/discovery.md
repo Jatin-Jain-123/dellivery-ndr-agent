@@ -33,7 +33,7 @@ Courier marks the NDR → TMS → desk exports a spreadsheet → agents phone cu
 
 **In (built):** intake by polling (primary; webhooks drop events) plus webhook; a conversation per failure reason in EN, Hinglish, Hindi and Tamil script; structured outcomes (slot today to +3 days, no Sundays, morning/afternoon/evening; corrected address with pincode format and serviceability checks; landmark; switch to prepaid with the TMS payment link; confirmed RTO), each read back and confirmed before the write. One reminder then hand-off; polite close on abuse; redirect when off-topic; a fixed "can't offer discounts" reply; STOP → TMS opt-out + local registry. Ops console with filters, transcript, timeline, takeover, manual actions and metrics. Per-brand tone, actions and languages; eval harness with ₹ per rescue.
 
-**Out (deliberately):** real WhatsApp BSP onboarding (the web chat stands in; the channel is one adapter); outbound voice; payments (TMS-owned); refunds and disputes; courier-app changes; prepaid-order NDRs; cross-city moves (only the pincode is checked); ML prioritisation of whom to contact first.
+**Out (deliberately):** real WhatsApp BSP onboarding (the web chat stands in; the channel is one adapter); real outbound voice (a simulated keypad call is built as the fallback); payments (TMS-owned); refunds and disputes; courier-app changes; prepaid-order NDRs; cross-city moves (only the pincode is checked); ML prioritisation of whom to contact first.
 
 ## 5. Key design decisions (trade-offs)
 

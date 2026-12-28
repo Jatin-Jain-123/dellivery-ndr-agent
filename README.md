@@ -18,7 +18,7 @@ It reads the outcome back to the customer, then writes it to the TMS exactly onc
 pip install -r requirements.txt
 cp .env.example .env               # set TMS_API_KEY and OPS_TOKEN; ANTHROPIC_API_KEY optional
 EVAL_HOOKS_ENABLED=1 OPS_TOKEN=... TMS_API_KEY=... uvicorn app.main:app --port 8000
-python -m pytest -q                # 150 tests, offline (fake TMS)
+python -m pytest -q                # 169 tests, offline (fake TMS)
 python -m evals.run_eval           # 300 labelled conversations
 python -m evals.run_eval --faults  # same, with 20% TMS 500s + 20% lost write responses
 ```
@@ -36,7 +36,7 @@ python -m evals.run_eval --faults  # same, with 20% TMS 500s + 20% lost write re
 | Eval harness with ₹ per rescue (G1) | Done: 100% on the 300 provided samples, rules-only and with Claude |
 | Per-brand config (G2) | Done |
 | Pincode serviceability check (bonus) | Done |
-| Voice call for customers who never reply (bonus) | Not built |
+| Voice call for customers who never reply (bonus) | Done as a **simulation**: a keypad call rings in the customer's chat page, spoken by the browser's voice, writing through the same path (see below). No telephony provider is connected |
 | Real WhatsApp channel | Not built; the web chat stands in |
 
 ## Architecture
@@ -98,12 +98,22 @@ The `tms_api_key` passed in is used for that conversation's TMS calls. Each key 
 |---|---|
 | `OPS_TOKEN` | Required for the console. Without it the ops API answers 401 (set `OPS_ALLOW_OPEN=1` only for local development). Open `/ops#token=...` once, or type it in the login box |
 | `OPT_OUT_SCOPE` | `phone` (default): STOP blocks every shipment for that phone number within the TMS tenant, the right policy for real customers. `shipment`: only that shipment, matching the TMS's own per-shipment flag. **Use `shipment` on the sandbox**, where every test NDR shares one phone number. Opt-outs never cross tenants, and the TMS's `opted_out` flag is always honoured |
+| `VOICE_ENABLED` | `1` (default): one automatic simulated call per silent customer, `VOICE_CALL_AFTER_REMINDER_S` (15 min) after the reminder and before the hand-off, only 09:00-21:00 IST. Ops can also ring any active conversation from the console |
 | `POLL_ENABLED` | `1` starts conversations from the TMS feed: each pass scans from page 1 (oldest first, nearest to return), up to `POLL_MAX_NEW_PER_CYCLE` new conversations per `POLL_INTERVAL_S` |
 | `ANTHROPIC_API_KEY`, `LLM_MODEL` | Optional understanding by Claude; default model `claude-haiku-5-5` |
 
+## Simulated voice call (bonus)
+
+For customers who don't answer the chat, the agent places a keypad call. No phone network is involved: the call rings inside the customer's chat page (`/c/{token}`), the browser speaks each prompt in the customer's language (en-IN, hi-IN, ta-IN voices) and shows it as a caption, and the customer answers on an on-screen keypad.
+
+- **Menu:** 1 new delivery day → pick a day → pick a time → 1 to confirm; 2 pay online (COD orders); 3 return the order (only when the customer refused it); 4 fix the address (moves to the chat, where it's typed); 9 talk to our team; 8 stop all calls and messages; 0 repeat or go back.
+- **Same guarantees as chat:** the same date and slot rules, the read-back before any write, the same idempotent write-back and double-booking guard, and the same opt-out. The written confirmation (and any payment link) also lands in the chat.
+- **When:** automatically once, between the reminder and the hand-off, in calling hours; or from the console's **📞 Simulated call** button. A call rings for 60 s, then shows as missed. The graders' silence hook is unchanged (reminder, then hand-off).
+- **Try it:** in `/ops`, click "New demo NDR", then "📞 Simulated call" on that conversation, and answer in the chat tab. Turn your sound on.
+
 ## Results
 
-Accuracy below is on the 300 **provided** sample conversations, which the rules were tuned on; it is not a held-out score. The 150 tests add varied phrasings in all four languages beyond the samples.
+Accuracy below is on the 300 **provided** sample conversations, which the rules were tuned on; it is not a held-out score. The 169 tests add varied phrasings in all four languages beyond the samples.
 
 | Run | Accuracy (300 conv.) | Double writes |
 |---|---|---|
@@ -122,7 +132,7 @@ LLM cost: rules-only is ₹0. With the LLM on, 61% of the 484 customer turns in 
 - Cross-city address changes keep the shipment's city; only the pincode is validated.
 - Rules NLU is tuned to the sample phrasing plus the tested variants; the LLM path covers open-ended phrasing, except in address messages, which stay local by design.
 - A backlog of thousands of open NDRs cannot all be contacted within 30 minutes at the TMS's 30 requests/minute; steady-state arrivals can.
-- Outbound voice for customers who never reply is not built.
+- Voice calls are simulated in the browser; a real provider (Exotel, Twilio) would replace the chat page with its webhook. Hindi and Tamil speech depends on the voices installed in the reviewer's browser; without one, the call shows the script on screen.
 
 ## AI usage log
 

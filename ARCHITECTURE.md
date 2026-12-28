@@ -29,7 +29,9 @@ Every outcome is **read back and confirmed** (`awaiting_confirmation`) before an
 
 **3. The customer confirms.** `_execute` re-validates, then calls `writeback.execute`. The message endpoint returns only after the write has finished or been parked. That is what the graders' hook requires.
 
-**4. Silence.** `agent.tick` runs every 15 s. It sends exactly one reminder, hands off to ops after a further hour, and retries parked writes with the same key.
+**4. Silence.** `agent.tick` runs every 15 s. It sends exactly one reminder, hands off to ops after a further hour, and retries parked writes with the same key. In between, `voice.tick` places one simulated call (15 minutes after the reminder, 09:00-21:00 IST only) and marks calls nobody answered within 60 s as missed.
+
+**5. A simulated call** (`app/voice.py`). The call rings in the customer's chat page, which speaks each prompt with the browser's own voice; the customer answers on a keypad. The call has its own small state machine (`menu → day → slot → confirm`, plus prepaid, RTO, address, team and STOP branches). A confirmation calls the same `agent._execute` as chat, so the date rules, idempotency key and double-booking guard are shared. Answering a call is not a chat reply: if the call ends without an outcome, the hand-off timer still runs. A real provider would replace the page with its webhook and keep this state machine.
 
 ## Conversation states
 
@@ -66,6 +68,7 @@ Every outcome is **read back and confirmed** (`awaiting_confirmation`) before an
 | `events` | the per-shipment **timeline**: what was understood, confirmations, each write attempt and its result |
 | `writebacks` | the idempotency ledger: key, payload, status (`in_flight`, `succeeded`, `retry_pending`, `rejected`, `superseded`), attempts |
 | `opt_outs` | STOP registry keyed by TMS tenant + phone hash + AWB; `OPT_OUT_SCOPE` decides whether a lookup matches by phone (real customers) or by shipment (sandbox, where test NDRs share a number) |
+| `calls` | simulated calls: status (`ringing`, `in_progress`, `completed`, `missed`, `declined`, `ended`), IVR step and context, who placed it, outcome |
 | `seen_ndrs`, `tms_keys` | intake dedupe per tenant; the tenant key for each conversation (grader keys stay per conversation) |
 
 ## Ops console and safety
@@ -78,7 +81,7 @@ Every outcome is **read back and confirmed** (`awaiting_confirmation`) before an
 
 ## Testing
 
-- `tests/`: 152 offline tests against `evals/fake_tms.py`, which reproduces the real sandbox's behaviour. They cover the TMS client, end-to-end flows through the grader hooks, the audit regressions, and varied phrasings in all four languages.
+- `tests/`: 169 offline tests against `evals/fake_tms.py`, which reproduces the real sandbox's behaviour. They cover the TMS client, end-to-end flows through the grader hooks, the audit regressions, and varied phrasings in all four languages.
 - `evals/run_eval.py` replays the 300 labelled sample conversations. It scores the outcome, the no-promise rule and the reply language, and counts double writes and ₹ per rescue. Run it clean, with `--faults` (20% 5xx + 20% lost responses), or with `--llm`.
 
 ## Trade-offs
@@ -93,6 +96,7 @@ Every outcome is **read back and confirmed** (`awaiting_confirmation`) before an
 | Polling as the source of truth, webhooks as hints | A little latency (2-minute cycle) | No lost NDRs when webhooks drop |
 | Rescan from page 1 each poll | Some repeat reads | No NDR skipped as the open list shifts |
 | SQLite, one process | Horizontal scale | Simple to run and inspect; per-conversation locks are enough at pilot volume |
+| Simulated keypad call, not real telephony | Real phone reach | A working, testable voice fallback with no telephony account, no cost and no risk of ringing a real number (sandbox NDRs share one); keypad rather than speech recognition, so no customer audio leaves the device |
 | Opt-out by phone in production, by shipment on the sandbox | One behaviour everywhere | Real customers are never re-contacted after STOP; sandbox test NDRs that share a phone number stay testable |
 
 ## Deliberate limits
@@ -100,4 +104,4 @@ Every outcome is **read back and confirmed** (`awaiting_confirmation`) before an
 - SQLite on one instance. Postgres is the production swap, and the free host's disk is temporary.
 - A web chat stands in for WhatsApp. The channel is one adapter.
 - Moves between cities keep the shipment's city; only the pincode is validated.
-- Voice calls are not wired to a telephony provider.
+- Voice calls are simulated in the browser, not wired to a telephony provider. Hindi and Tamil speech needs the matching voice installed in the browser; otherwise the script is shown on screen.

@@ -50,6 +50,13 @@ class Settings:
     handoff_after_reminder_s: int = field(default_factory=lambda: _int("HANDOFF_AFTER_REMINDER_S", 60 * 60))
     tick_interval_s: int = field(default_factory=lambda: _int("TICK_INTERVAL_S", 15))
 
+    # Simulated voice call (keypad IVR in the customer's chat page; no telephony provider)
+    voice_enabled: bool = field(default_factory=lambda: _bool("VOICE_ENABLED", True))
+    voice_call_after_reminder_s: int = field(default_factory=lambda: _int("VOICE_CALL_AFTER_REMINDER_S", 15 * 60))
+    voice_ring_s: int = field(default_factory=lambda: _int("VOICE_RING_S", 60))
+    voice_hours_start: int = field(default_factory=lambda: _int("VOICE_HOURS_START", 9))   # IST; automatic calls only
+    voice_hours_end: int = field(default_factory=lambda: _int("VOICE_HOURS_END", 21))
+
     # LLM
     llm_enabled: bool = field(default_factory=lambda: _bool("LLM_ENABLED", True))
     llm_model: str = field(default_factory=lambda: os.getenv("LLM_MODEL", "claude-haiku-5-5"))
